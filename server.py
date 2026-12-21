@@ -1,0 +1,227 @@
+"""
+liotlec alternative - serveur de recherche d'alternances (multi-sources).
+
+- Sert l'interface (dossier public/).
+- /api/search : interroge en parallele toutes les sources configurees
+  (France Travail, La bonne alternance, Adzuna, Jooble, Arbeitnow, Remotive, et pour le
+  jeu video l'AFJV et les pages carrieres des studios), fusionne et dedoublonne les offres.
+  Aucune offre fictive : sans source configuree pour une recherche, la reponse est vide
+  et indique quelles cles ajouter ("missing").
+- Aucune dependance : Python 3.8+ suffit.
+
+Lancement :  python server.py   puis http://localhost:8000
+"""
+
+import errno
+import json
+import mimetypes
+import os
+import re
+import sys
+import time
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+PUBLIC = ROOT / "public"
+
+
+def load_env():
+    env_file = ROOT / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_env()  # avant l'import des sources, qui lisent les cles
+from sources import COUNTRIES, DOMAINS, GAME_KINDS, GAME_ZONES, SOURCES, fold  # noqa: E402
+
+PORT = int(os.environ.get("PORT", "8000"))
+POOL = ThreadPoolExecutor(max_workers=12)
+
+
+# --------------------------------------------------------------------------- agregation
+
+def base_params(**kw):
+    p = {"scope": "fr", "q": "", "domain": "", "page": 0, "commune": "", "ville": "", "lat": None, "lon": None,
+         "distance": 30, "contrat": "apprentissage", "country": "de", "city": "", "kind": "stage", "zone": "fr"}
+    p.update(kw)
+    return p
+
+
+def active_sources(p):
+    return [s for s in SOURCES if s.covers(p) and s.enabled()]
+
+
+def missing_sources(p):
+    """Sources qui couvriraient cette recherche si on ajoutait leur cle dans .env."""
+    return [{"label": s.label, "needs": s.needs_for(p), "signup": s.signup}
+            for s in SOURCES if s.could_cover(p) and not (s.covers(p) and s.enabled())]
+
+
+def aggregate(p):
+    chosen = active_sources(p)
+    futures = [(s, POOL.submit(s.search, p)) for s in chosen]
+    offers, seen, total, has_more, report = [], set(), 0, False, []
+    kinds = dict.fromkeys(GAME_KINDS, 0) if p["scope"] == "game" else {}   # jeu video : nombre d'offres par type
+    for s, fut in futures:  # ordre = priorite de dedoublonnage
+        info = {"id": s.id, "label": s.label, "home": s.home}
+        try:
+            r = fut.result(timeout=35)
+        except Exception as e:  # une source en panne ne bloque pas les autres
+            info["error"] = str(e) or e.__class__.__name__
+            report.append(info)
+            continue
+        kept = 0
+        for o in r["offers"]:
+            key = fold(o["title"])[:70] + "|" + fold(o["company"])[:40]
+            if p["scope"] == "game":   # un studio publie souvent le meme poste dans plusieurs villes
+                key += "|" + re.split(r"[(,·]", fold(o["location"]))[0].strip()
+            if key in seen:
+                continue
+            seen.add(key)
+            o["source"] = s.id
+            o.setdefault("sourceLabel", s.label)   # une offre de studio garde le nom du studio
+            offers.append(o)
+            kept += 1
+        info.update(count=kept, total=r["total"])
+        total += r["total"]
+        for k in kinds:                # les sources qui n'ont que de l'alternance comptent dans chaque type
+            kinds[k] += r.get("kinds", {}).get(k, r["total"])
+        has_more = has_more or r["hasMore"]
+        report.append(info)
+    # Toute la France avec une ville : les plus proches d'abord ; sinon les plus recentes
+    if p["scope"] in ("fr", "game") and p["distance"] is None and p["lat"]:
+        offers.sort(key=lambda o: o.get("distance") if o.get("distance") is not None else 1e9)
+    else:
+        offers.sort(key=lambda o: o.get("date") or "", reverse=True)
+    return {"total": total, "hasMore": has_more, "offers": offers, "sources": report, "kinds": kinds,
+            "missing": missing_sources(p)}
+
+
+def status():
+    def describe(scope):
+        rows = []
+        for s in SOURCES:
+            if s.scope == scope:
+                rows.append({"id": s.id, "label": s.label, "home": s.home, "live": s.enabled(),
+                             "needs": s.needs, "signup": s.signup, "note": s.note})
+        return rows
+    # pays -> sources actives qui le couvrent (liste vide = il faut une cle Adzuna ou Jooble)
+    coverage = {cc: [s.label for s in active_sources(base_params(scope="intl", country=cc))] for cc in COUNTRIES}
+    return {"domains": {k: v["label"] for k, v in DOMAINS.items()},
+            "countries": {k: v["name"] for k, v in COUNTRIES.items()},
+            "coverage": coverage,
+            "zones": GAME_ZONES,     # espace jeu video
+            "frLive": [s.label for s in active_sources(base_params())],
+            "sources": {"fr": describe("fr"), "intl": describe("intl"), "game": describe("game")}}
+
+
+# --------------------------------------------------------------------------- http
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        sys.stderr.write("  %s\n" % (fmt % args))
+
+    def send_json(self, payload, code=200):
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        if url.path == "/api/status":
+            return self.send_json(status())
+        if url.path == "/api/search":
+            return self.handle_search(urllib.parse.parse_qs(url.query))
+        return self.serve_static(url.path)
+
+    def handle_search(self, qs):
+        get = lambda k, d="": (qs.get(k) or [d])[0].strip()
+        try:
+            # rayon : 1 a 500 km, ou "all" = toute la France (distance None)
+            raw_dist = get("distance", "30") or "30"
+            distance = None if raw_dist == "all" else max(1, min(int(raw_dist), 500))
+            p = base_params(
+                scope=get("scope") if get("scope") in ("intl", "game") else "fr",
+                q=get("q"), domain=get("domain") if get("domain") in DOMAINS else "",
+                page=max(0, int(get("page", "0") or 0)),
+                commune=get("commune"), ville=get("ville"),
+                lat=get("lat") or None, lon=get("lon") or None,
+                distance=distance,
+                contrat=get("contrat", "apprentissage") if get("contrat") in ("apprentissage", "pro", "tous") else "apprentissage",
+                country=get("country", "de").lower(), city=get("city"),
+                kind="all" if get("kind") == "all" else "stage",
+            )
+            if p["scope"] == "game":
+                # alternance (toutes formes) dans les sources France, metiers techniques des studios
+                zone = get("zone", "fr").lower()
+                p.update(domain="game", contrat="tous", zone=zone if zone in GAME_ZONES else "fr",
+                         kind=get("kind") if get("kind") in ("alt", "stage", "all") else "stage")
+                if p["zone"] != "fr":      # a l'etranger : pas de commune ni de rayon
+                    p.update(commune="", ville="", lat=None, lon=None)
+        except ValueError:
+            return self.send_json({"error": "Paramètres invalides."}, 400)
+        if p["scope"] == "intl" and p["country"] not in COUNTRIES:
+            return self.send_json({"error": "Pays non pris en charge."}, 400)
+        t0 = time.time()
+        result = aggregate(p)
+        result["elapsed"] = round(time.time() - t0, 2)
+        failed = [s for s in result["sources"] if s.get("error")]
+        if failed and len(failed) == len(result["sources"]):
+            return self.send_json({"error": " · ".join(s["error"] for s in failed), "sources": result["sources"]}, 502)
+        self.send_json(result)
+
+    def serve_static(self, path):
+        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        target = (PUBLIC / rel).resolve()
+        if PUBLIC not in target.parents or not target.is_file():
+            target = PUBLIC / "index.html"
+        body = target.read_bytes()
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class Server(ThreadingHTTPServer):
+    # Sous Windows, deux serveurs pourraient sinon ecouter sur le meme port : l'ancien continuerait a repondre
+    allow_reuse_address = os.name != "nt"
+
+
+if __name__ == "__main__":
+    mimetypes.add_type("text/javascript", ".js")
+    try:
+        httpd = Server(("127.0.0.1", PORT), Handler)
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE:
+            raise
+        sys.exit(f"\n  /!\\ L'appli est déjà ouverte dans une autre fenêtre noire (port {PORT} occupé).\n"
+                 "      Ferme cette autre fenêtre, puis relance : tu auras la dernière version.\n")
+    print(f"\n  liotlec alternative  ->  http://localhost:{PORT}\n")
+    for scope, title in (("fr", "France"), ("intl", "International"), ("game", "Jeu vidéo")):
+        print(f"  {title} :")
+        for s in status()["sources"][scope]:
+            state = "OK" if s["live"] else f"désactivée (ajoute {s['needs']} dans .env)"
+            print(f"    - {s['label']:<20} {state}")
+    if not active_sources(base_params()):
+        print("\n  /!\\ Aucune source France active : ajoute au moins LBA_API_KEY dans .env (voir README).")
+    print()
+    for s in SOURCES:
+        s.warm()       # jeu video : charge les offres des studios en arriere-plan
+    httpd.serve_forever()

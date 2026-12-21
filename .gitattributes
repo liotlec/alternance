@@ -1,0 +1,3 @@
+* text=auto
+# un .bat doit garder les fins de ligne Windows
+*.bat text eol=crlf

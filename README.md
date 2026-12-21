@@ -1,0 +1,113 @@
+# liotlec alternative : trouve ton alternance
+
+Moteur de recherche d'alternances au design moderne : thème sombre ou clair (selon ton système, ou bouton en haut à droite),
+liste d'offres et **panneau de détail** côte à côte sur ordinateur, détail en feuille coulissante sur mobile.
+Il **regroupe les offres de 8 sources** en une seule recherche :
+
+- recherche par **mots-clés**, **ville / code postal** (autocomplétion) et **rayon** (de 10 à 500 km, ou **toute la France** avec les offres les plus proches en premier), bouton **« Autour de moi »** ;
+- **uniquement les métiers de sortie de 42** : chaque offre, quelle que soit la source, doit avoir un titre de métier 42
+  (développement web/logiciel/mobile, DevOps/cloud/réseaux, data & IA, cybersécurité, jeu vidéo & 3D, embarqué & bas niveau).
+  Les faux amis (développeur commercial, agent de sécurité, community manager…) sont écartés.
+  Règles dans `sources.py` (`PATTERNS_42`, `NOT_42`, `is_42`) ;
+- filtres **domaine** (un des métiers 42 ci-dessus) et **type de contrat** (apprentissage / pro) ;
+- **téléphone et mail du recruteur** quand ils sont publiés : appel en un clic, mail pré-rempli, bouton copier ;
+- **espace International** : recherche par pays, en télétravail, avec des mots-clés « stage / alternance » dans la langue locale ;
+- **espace Jeu vidéo** : les offres techniques de 23 studios (Ubisoft, Don't Nod, Voodoo, Larian, Epic, Riot…) et de l'AFJV,
+  en France (ville + rayon) ou à l'étranger, avec des raccourcis par spécialité (gameplay, moteur, rendu, online, outils, QA…)
+  et le nombre d'offres par type : alternance, + stages, tous postes ;
+- source indiquée (**« via … »**) dans le détail de chaque offre, puces pour **masquer / afficher une source**, tri **plus récentes / plus proches** ;
+- **doublons supprimés** entre sources, **favoris** (étoile), filtre **« Avec contact »**, URL partageable ;
+- raccourcis clavier : <kbd>/</kbd> pour chercher, <kbd>J</kbd> / <kbd>K</kbd> pour passer d'une offre à l'autre, <kbd>Échap</kbd> pour fermer.
+
+## Lancer
+
+Python 3.8+ suffit, sans `pip install`.
+
+Sous Windows, double-clique sur `lancer.bat` : le site s'ouvre tout seul. Pour l'arrêter, ferme la fenêtre noire.
+Après une modification de `server.py`, `sources.py` ou `.env`, ferme la fenêtre noire puis relance `lancer.bat`.
+
+Ou en ligne de commande, puis ouvre http://localhost:8000 :
+
+```powershell
+python server.py
+```
+
+La console indique quelles sources sont actives.
+
+## Les sources
+
+| Source | Espace | Clé | Ce qu'elle apporte |
+|---|---|---|---|
+| **France Travail** | France | `FT_CLIENT_ID` + `FT_CLIENT_SECRET` ([francetravail.io](https://francetravail.io)) | Offres d'apprentissage et de contrats pro, souvent avec **téléphone / mail** |
+| **La bonne alternance** | France | `LBA_API_KEY` ([api.apprentissage.beta.gouv.fr](https://api.apprentissage.beta.gouv.fr/compte/profil)) | Offres d'alternance de plusieurs partenaires, plus des **entreprises qui recrutent en candidature spontanée** |
+| **Adzuna** | France + 13 pays | `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` ([developer.adzuna.com](https://developer.adzuna.com)) | Agrégateur de nombreux sites d'emploi |
+| **Jooble** | France + pays avec une clé | `JOOBLE_KEY_FR`, `JOOBLE_KEY_DE`… (une clé par pays) | Autre grand agrégateur |
+| **Arbeitnow** | Allemagne + télétravail | aucune | Werkstudent, Praktikum, Ausbildung… |
+| **Remotive** | Télétravail | aucune | Offres 100 % à distance (seulement une dizaine dans l'API gratuite) |
+| **Studios** | Jeu vidéo | aucune | Offres publiées par 23 studios sur leur page carrières (SmartRecruiters, Greenhouse, Lever, Ashby) |
+| **AFJV** | Jeu vidéo | aucune | Site d'emploi du jeu vidéo : studios français et belges, beaucoup de **stages** |
+
+Dans l'espace Jeu vidéo, les sources de l'espace France sont aussi interrogées quand la recherche porte sur la France.
+
+Copie `.env.example` en `.env`, remplis les clés des sources voulues, puis relance le serveur.
+L'appli n'affiche **que de vraies offres** : si aucune source configurée ne couvre une recherche (par exemple un pays sans clé Adzuna ni Jooble), elle l'indique et dit quelle clé ajouter. Le bouton « Sources » de l'appli montre l'état de chacune.
+Si une source tombe en panne, les autres continuent : elle apparaît alors en rouge « indisponible » au-dessus des résultats.
+
+### Règles d'utilisation à respecter
+
+- **La bonne alternance :** usage gratuit pour les candidats uniquement, et la clé ne doit jamais être partagée.
+- **Remotive :** citer Remotive, renvoyer vers l'offre sur Remotive, et ne pas dépasser environ 4 appels par jour. L'appli télécharge la liste une fois toutes les 6 h.
+- **Jooble :** 100 requêtes par jour et par clé. Les résultats sont mis en cache 15 min.
+- **Arbeitnow :** mettre un lien vers le site (présent en pied de page et sur chaque offre).
+- **AFJV :** l'appli lit son flux RSS public, au plus une fois par heure, pour ton usage personnel. Ses [conditions d'utilisation](https://afjv.com/a_propos.php) interdisent de réutiliser ses contenus sans autorisation, notamment sur un autre site : demande-la avant toute mise en ligne, ou retire `AFJV()` de la liste `SOURCES`.
+- **Studios :** leurs listes d'offres sont publiques. L'appli les lit au plus une fois par heure et renvoie toujours vers l'annonce du studio.
+
+### Ajouter un studio
+
+Ajoute une ligne à la liste `STUDIOS` de `sources.py` : nom affiché, outil de recrutement, identifiant, recrute en France ou non.
+L'outil et l'identifiant se lisent dans l'adresse de la page carrières du studio :
+
+| Adresse de la page carrières | Outil | Identifiant |
+|---|---|---|
+| `jobs.smartrecruiters.com/Ubisoft2` | `sr` | `Ubisoft2` |
+| `boards.greenhouse.io/riotgames` ou `job-boards.greenhouse.io/riotgames` | `gh` | `riotgames` |
+| `jobs.lever.co/larian` | `lever` | `larian` |
+| `jobs.ashbyhq.com/voodoo` | `ashby` | `voodoo` |
+
+### Grands rayons
+
+Certaines API limitent le rayon de recherche : 200 km pour La bonne alternance, 80 km pour Jooble. France Travail ne documente pas de maximum.
+Au-delà de ces limites, l'appli fait une recherche nationale puis garde les offres situées dans ton rayon.
+Jooble, qui ne fournit pas de coordonnées, reste plafonné à 80 km autour de la ville.
+Avec « Toute la France », chaque source fait une recherche nationale. Seule La bonne alternance trie l'ensemble de ses offres par distance. Pour les autres, le tri par distance ne porte que sur les offres déjà chargées, choisies par l'API dans l'ordre qui est le sien.
+
+### Points non vérifiés
+
+Sans clés, je n'ai pas pu tester les vraies réponses de France Travail, Adzuna et Jooble. Leur traitement a été vérifié avec des réponses simulées, construites d'après leur documentation. Les autres sources ont été testées en vrai.
+
+Pour Jooble, l'adresse à utiliser pour chaque pays (`fr.jooble.org`…) n'est pas documentée. Si tu obtiens une erreur 404, ajoute par exemple `JOOBLE_HOST_FR=jooble.org` dans `.env`.
+
+## Structure
+
+```
+server.py                   serveur HTTP + agrégation des sources (en parallèle, dédoublonnage)
+sources.py                  une classe par source + référentiels (domaines, pays, mots-clés)
+public/index.html           page
+public/style.css            design (clair / sombre, responsive)
+public/app.js               recherche, autocomplétion, filtres, favoris, panneau de détail, rendu
+```
+
+Pour ajouter une source, crée une classe dans `sources.py` qui hérite de `Source` (méthodes `enabled`, `covers`, `search`), puis ajoute-la à la liste `SOURCES`.
+
+## Bon à savoir
+
+- **Jeu vidéo :** les studios publient peu d'alternances, mais des stages toute l'année. L'appli ne garde que les postes techniques (ni graphisme, ni game design) : règles `GAME_TECH` et `GAME_NOT_TECH` dans `sources.py`.
+- **Contacts :** seule France Travail fournit souvent téléphone et mail. Pour les autres sources, l'appli récupère ceux écrits dans le texte de l'offre ; sinon le bouton « Voir l'offre / Postuler » mène à l'annonce d'origine.
+- **RGPD :** n'ajoute pas de scraping de mails (LinkedIn, etc.). Utilise uniquement les contacts publiés par les entreprises.
+- **À l'étranger :** un contrat d'alternance français se signe avec un employeur en France. Il peut inclure une mobilité à l'étranger d'un an au maximum.
+
+## Idées pour la suite
+
+- Une carte (Leaflet + OpenStreetMap) à côté des résultats.
+- Un suivi de candidatures (envoyée → relancée → entretien) et des alertes mail sur les nouvelles offres.
+- Un déploiement gratuit (Render, Fly.io…) pour l'utiliser depuis ton téléphone. Avant de mettre l'appli en ligne, relis les règles de chaque source ci-dessus, surtout celles de l'AFJV et de La bonne alternance.

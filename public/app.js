@@ -1,0 +1,1173 @@
+/* liotlec alternative · interface (recherche, filtres, panneau de detail, favoris) */
+(() => {
+  "use strict";
+
+  /* ================================================================ outils */
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+  const root = document.documentElement;
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const wide = matchMedia("(min-width: 1100px)");   // liste + panneau de detail cote a cote
+  const DEFAULT_TITLE = document.title;
+
+  const icon = (name, cls = "") => `<svg class="i${cls ? " " + cls : ""}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+  const fold = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const fmtInt = (n) => Number(n || 0).toLocaleString("fr-FR");
+  const fmtKm = (d) => `${d < 10 ? String(Math.round(d * 10) / 10).replace(".", ",") : Math.round(d)} km`;
+  const hashStr = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+  const DISTANCES = [10, 20, 30, 50, 100, 150, 200, 300, 500];
+  const parseDist = (v) => (v === "all" ? "all" : DISTANCES.includes(+v) ? +v : 30);
+
+  // transitions animees entre l'accueil et les resultats (View Transitions API, si disponible)
+  const canAnimate = () => !!document.startViewTransition && !reduceMotion.matches;
+  function transition(fn) {
+    if (canAnimate()) {
+      try {
+        const t = document.startViewTransition(fn);
+        // fenetre redimensionnee ou onglet cache pendant l'animation : elle est coupee, l'affichage est quand meme fait
+        t.ready.catch(() => {});
+        return t;
+      } catch { /* repli */ }
+    }
+    fn();
+    return null;
+  }
+
+  const DOMAIN_META = {
+    dev: { icon: "code", hue: 258, short: "Dev", sub: "Web, logiciel, mobile", label: "Développement web & logiciel" },
+    sysres: { icon: "cloud", hue: 214, short: "DevOps & cloud", sub: "Cloud, infra, réseaux", label: "DevOps, cloud & réseaux" },
+    data: { icon: "sparkles", hue: 188, short: "Data & IA", sub: "Data science, ML, IA", label: "Data & IA" },
+    cyber: { icon: "shield", hue: 152, short: "Cyber", sub: "SOC, pentest, sécurité", label: "Cybersécurité" },
+    game: { icon: "gamepad", hue: 322, short: "Jeu vidéo", sub: "Gameplay, moteurs, 3D", label: "Jeu vidéo & 3D", badge: "Studios" },
+    embedded: { icon: "cpu", hue: 32, short: "Embarqué", sub: "Firmware, IoT, kernel", label: "Embarqué & bas niveau" },
+  };
+  // espace jeu video : specialites = mots-cles (le serveur connait aussi leurs equivalents anglais)
+  // les 6 premieres sont aussi les tuiles de l'accueil
+  const GAME_TOPICS = [
+    { q: "gameplay", icon: "gamepad", hue: 322, short: "Gameplay", label: "Gameplay", sub: "Personnages, règles du jeu" },
+    { q: "moteur", icon: "cpu", hue: 32, short: "Moteur", label: "Moteur de jeu", sub: "C++, performances" },
+    { q: "rendu", icon: "sparkles", hue: 188, short: "Rendu", label: "Rendu & shaders", sub: "GPU, lumière, effets" },
+    { q: "réseau", icon: "cloud", hue: 214, short: "Online", label: "Online & réseau", sub: "Multijoueur, serveurs" },
+    { q: "outils", icon: "code", hue: 258, short: "Outils", label: "Outils & pipeline", sub: "Éditeurs, automatisation" },
+    { q: "qa", icon: "shield", hue: 152, short: "QA & tests", label: "QA & tests", sub: "Qualité, tests automatisés" },
+    { q: "unity", icon: "layers", hue: 232, short: "Unity" },
+    { q: "unreal", icon: "layers", hue: 286, short: "Unreal" },
+    { q: "ia", icon: "sparkle", hue: 176, short: "IA" },
+    { q: "data", icon: "target", hue: 52, short: "Data" },
+  ];
+  const NO_CONTACT = new Set(["studios", "afjv"]);   // sources qui ne publient ni telephone ni mail
+  const FRENCH_SPEAKING = ["be", "ch", "ca"];
+
+  const state = {
+    q: "", loc: null, distance: 30, domain: "", contrat: "apprentissage",
+    contactOnly: false, favOnly: false,
+    page: 0, offers: [], total: 0, hasMore: false, elapsed: 0,
+    scope: "fr", country: "de", city: "", cityFor: "", kind: "stage",
+    zone: "fr", zones: {}, gkind: "stage", gkinds: {},   // espace jeu video (gkinds : nombre d'offres par type)
+    lastSources: [], missing: [], hiddenSources: new Set(), sort: "date",
+    domains: {}, countries: {}, coverage: {}, status: null,
+    view: [], selectedId: null, animateFrom: 0, reqId: 0, error: "", searched: false,
+  };
+
+  /* ================================================================ petits utilitaires d'affichage */
+  function toast(msg, ic = "check") {
+    const el = $("#toast");
+    el.innerHTML = `${icon(ic)}<span>${esc(msg)}</span>`;
+    el.classList.add("show");
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => el.classList.remove("show"), 2300);
+  }
+
+  const toDate = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d : null; };
+  function relDate(iso) {
+    const d = toDate(iso);
+    if (!d) return "";
+    const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+    if (days <= 0) return "Aujourd'hui";
+    if (days === 1) return "Hier";
+    if (days < 7) return `Il y a ${days} j`;
+    if (days < 31) return `Il y a ${Math.floor(days / 7)} sem.`;
+    const opts = { day: "numeric", month: "short" };
+    if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+    return d.toLocaleDateString("fr-FR", opts);
+  }
+  const fullDate = (iso) => { const d = toDate(iso); return d ? d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : ""; };
+  const isFresh = (iso) => { const d = toDate(iso); return !!d && Date.now() - d.getTime() < 3 * 86400000; };
+
+  // surligne les mots cherches (insensible aux accents et a la casse)
+  function highlight(text, q) {
+    const html = esc(text);
+    const words = String(q || "").split(/\s+/).filter((w) => w.length > 1);
+    if (!words.length) return html;
+    const folded = fold(html);
+    const marks = [];
+    for (const w of words) {
+      const fw = fold(esc(w));
+      let i = folded.indexOf(fw);
+      while (i !== -1) { marks.push([i, i + fw.length]); i = folded.indexOf(fw, i + fw.length); }
+    }
+    if (!marks.length) return html;
+    marks.sort((a, b) => a[0] - b[0]);
+    let out = "", pos = 0;
+    for (const [s, e] of marks) {
+      if (s < pos) continue;
+      if (html.lastIndexOf("&", s) > html.lastIndexOf(";", s)) continue;   // ne coupe pas une entite HTML
+      out += html.slice(pos, s) + "<mark>" + html.slice(s, e) + "</mark>";
+      pos = e;
+    }
+    return out + html.slice(pos);
+  }
+  const linkify = (html) => html.replace(/\bhttps?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]]/g,
+    (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+
+  const isSpont = (o) => o.contract === "Candidature spontanée";
+  // entreprise qui prend des alternants sans offre publiee : on affiche son nom a la place du titre
+  // (les studios de jeu video, eux, publient une vraie annonce de candidature libre)
+  const byCompany = (o) => isSpont(o) && !NO_CONTACT.has(o.source);
+  // "Apprentissage / Professionnalisation" -> "Apprentissage ou pro" (etiquette courte des cartes)
+  const shortContract = (c) => {
+    const f = fold(c);
+    if (f.includes("apprentissage") && f.includes("professionnalisation")) return "Apprentissage ou pro";
+    return f.trim() === "professionnalisation" ? "Contrat pro" : c;
+  };
+  const displayTitle = (o) => (byCompany(o) ? o.company : o.title);
+  const hasContact = (o) => !!(o.contact && (o.contact.phone || o.contact.email));
+  // "8 RUE X 75008 PARIS" -> "Paris (75)"
+  function shortPlace(o) {
+    const loc = String(o.location || "").trim();
+    const m = loc.match(/\b(\d{5})\s+([^\d,]+?)\s*$/);
+    if (m) return `${m[2].toLowerCase().replace(/(^|[\s'-])\S/g, (c) => c.toUpperCase())} (${m[1].slice(0, 2)})`;
+    return loc || "Lieu non précisé";
+  }
+  function initials(name) {
+    const words = String(name || "").replace(/[^\p{L}\p{N}\s&'-]/gu, " ").split(/[\s&'-]+/).filter(Boolean);
+    if (!words.length) return "?";
+    return (words[0][0] + (words.length > 1 ? words[1][0] : words[0][1] || "")).toUpperCase();
+  }
+  function avatarHtml(o, big = false) {
+    const name = String(o.company || "?").trim();
+    const img = o.logo ? `<img src="${esc(o.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : "";
+    return `<span class="avatar${big ? " lg" : ""}" style="--h:${hashStr(name) % 360}" aria-hidden="true">${esc(initials(name))}${img}</span>`;
+  }
+
+  /* ================================================================ theme */
+  const THEME_KEY = "liotlec:theme";
+  const syncThemeMeta = () => $('meta[name="theme-color"]').setAttribute("content", root.dataset.theme === "light" ? "#f4f4f9" : "#07070b");
+  $("#theme-toggle").addEventListener("click", (e) => {
+    const next = root.dataset.theme === "light" ? "dark" : "light";
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* stockage indisponible */ }
+    const apply = () => { root.dataset.theme = next; syncThemeMeta(); };
+    if (!canAnimate()) return apply();
+    // revelation circulaire depuis le bouton
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    root.classList.add("theme-vt");
+    let t;
+    try { t = document.startViewTransition(apply); } catch { root.classList.remove("theme-vt"); return apply(); }
+    t.ready.then(() => {
+      const rad = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+      root.animate({ clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${rad}px at ${x}px ${y}px)`] },
+        { duration: 480, easing: "cubic-bezier(.2,.8,.2,1)", pseudoElement: "::view-transition-new(root)" });
+    }).catch(() => {});
+    t.finished.finally(() => root.classList.remove("theme-vt"));
+  });
+
+  // hauteur de l'en-tete (pour coller le panneau de detail juste dessous)
+  const topEl = $("#top");
+  new ResizeObserver(() => root.style.setProperty("--header-h", `${topEl.offsetHeight}px`)).observe(topEl);
+
+  // halo qui suit la souris sur les cartes : souris seulement, au plus une mise a jour par image
+  if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    let glowEl = null, glowX = 0, glowY = 0, glowRaf = 0;
+    document.addEventListener("pointermove", (e) => {
+      glowEl = e.target.closest?.(".card, .dtile, .feature") || null;
+      if (!glowEl || glowRaf) { glowX = e.clientX; glowY = e.clientY; return; }
+      glowX = e.clientX; glowY = e.clientY;
+      glowRaf = requestAnimationFrame(() => {
+        glowRaf = 0;
+        if (!glowEl) return;
+        const r = glowEl.getBoundingClientRect();
+        glowEl.style.setProperty("--mx", `${Math.round(glowX - r.left)}px`);
+        glowEl.style.setProperty("--my", `${Math.round(glowY - r.top)}px`);
+      });
+    }, { passive: true });
+  }
+
+  /* ================================================================ favoris */
+  const FAV_KEY = "liotlec:favoris";
+  let favs;
+  try {
+    // reprend aussi les favoris enregistres sous l'ancien nom du site
+    favs = new Map(JSON.parse(localStorage.getItem(FAV_KEY) || localStorage.getItem("alterno:favoris") || "[]").map((o) => [o.id, o]));
+  } catch { favs = new Map(); }
+  function saveFavs() {
+    try { localStorage.setItem(FAV_KEY, JSON.stringify([...favs.values()])); } catch { /* stockage plein ou bloque */ }
+    const b = $("#fav-count");
+    b.textContent = favs.size;
+    b.hidden = !favs.size;
+  }
+  const findOffer = (id) => state.offers.find((o) => o.id === id) || favs.get(id);
+  function toggleFav(id) {
+    const o = findOffer(id);
+    if (!o) return;
+    const adding = !favs.has(id);
+    if (adding) favs.set(id, o); else favs.delete(id);
+    saveFavs();
+    toast(adding ? "Ajouté aux favoris" : "Retiré des favoris", "star");
+    renderResults();
+    refreshDetail();
+    if (adding) $$(`[data-fav-id="${CSS.escape(id)}"]`).forEach((b) => b.classList.add("pop"));
+  }
+  const syncFav = () => $("#fav-only").setAttribute("aria-pressed", String(state.favOnly));
+
+  /* ================================================================ communes (geo.api.gouv.fr) */
+  const GEO = "https://geo.api.gouv.fr/communes";
+  const GEO_FIELDS = "fields=nom,code,codesPostaux,centre,departement&format=json";
+  const locInput = $("#loc"), suggest = $("#loc-suggest");
+  let suggestions = [], activeIdx = -1, geoSeq = 0;
+
+  async function fetchCommunes(text) {
+    const t = text.trim();
+    if (t.length < 2) return [];
+    const param = /^\d{5}$/.test(t) ? `codePostal=${t}` : `nom=${encodeURIComponent(t)}&boost=population`;
+    const res = await fetch(`${GEO}?${param}&${GEO_FIELDS}&limit=6`);
+    if (!res.ok) return [];
+    return (await res.json()).map(toLoc);
+  }
+  function toLoc(c) {
+    const [lon, lat] = c.centre?.coordinates || [];
+    return { nom: c.nom, code: c.code, cp: (c.codesPostaux || [])[0] || "", dep: c.departement?.nom || "", lat, lon };
+  }
+  const locLabel = (l) => (l.cp ? `${l.nom} (${l.cp.slice(0, 2)})` : l.nom);
+
+  function renderSuggest() {
+    if (!suggestions.length) {
+      suggest.hidden = true;
+      locInput.setAttribute("aria-expanded", "false");
+      locInput.removeAttribute("aria-activedescendant");
+      return;
+    }
+    suggest.innerHTML = suggestions.map((s, i) =>
+      `<li role="option" id="sug-${i}" data-i="${i}" aria-selected="${i === activeIdx}"><span class="s-ic">${icon("pin")}</span><b>${esc(s.nom)}</b><small>${esc(s.cp)}${s.dep ? " · " + esc(s.dep) : ""}</small></li>`).join("");
+    suggest.hidden = false;
+    locInput.setAttribute("aria-expanded", "true");
+    if (activeIdx >= 0) locInput.setAttribute("aria-activedescendant", `sug-${activeIdx}`);
+    else locInput.removeAttribute("aria-activedescendant");
+  }
+  function pickLoc(l) {
+    state.loc = l;
+    locInput.value = l ? locLabel(l) : "";
+    suggestions = []; activeIdx = -1; renderSuggest();
+  }
+  locInput.addEventListener("input", debounce(async () => {
+    state.loc = null;
+    const seq = ++geoSeq;
+    const list = await fetchCommunes(locInput.value).catch(() => []);
+    if (seq !== geoSeq) return;   // une frappe plus recente a deja relance la recherche
+    suggestions = list; activeIdx = -1; renderSuggest();
+  }, 160));
+  locInput.addEventListener("keydown", (e) => {
+    if (suggest.hidden) return;
+    if (e.key === "ArrowDown") { activeIdx = (activeIdx + 1) % suggestions.length; renderSuggest(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { activeIdx = (activeIdx - 1 + suggestions.length) % suggestions.length; renderSuggest(); e.preventDefault(); }
+    else if (e.key === "Enter" && activeIdx >= 0) { pickLoc(suggestions[activeIdx]); e.preventDefault(); runSearch(); }
+    else if (e.key === "Escape") { suggestions = []; renderSuggest(); e.stopPropagation(); }
+  });
+  suggest.addEventListener("mousedown", (e) => {
+    const li = e.target.closest("li");
+    if (li) { e.preventDefault(); pickLoc(suggestions[+li.dataset.i]); runSearch(); }
+  });
+  locInput.addEventListener("blur", () => setTimeout(() => { suggestions = []; renderSuggest(); }, 120));
+
+  $("#geoloc").addEventListener("click", () => {
+    if (!navigator.geolocation) return toast("Géolocalisation indisponible", "info");
+    toast("Localisation en cours…", "locate");
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const { latitude, longitude } = pos.coords;
+      try {
+        const res = await fetch(`${GEO}?lat=${latitude}&lon=${longitude}&${GEO_FIELDS}&limit=1`);
+        const [c] = await res.json();
+        if (!c) throw new Error();
+        pickLoc(toLoc(c));
+        toast(`Autour de ${c.nom}`, "pin");
+        runSearch();
+      } catch { toast("Commune introuvable", "info"); }
+    }, () => toast("Localisation refusée", "info"), { timeout: 10000 });
+  });
+
+  /* ================================================================ filtres */
+  const isGame = () => state.scope === "game";
+  // en France : ville + rayon ; a l'etranger : pays + ville
+  const inFrance = () => state.scope === "fr" || (isGame() && state.zone === "fr");
+
+  // raccourcis : metiers de 42, ou specialites du jeu video dans son espace
+  const chipHtml = (m, attr, on, title) =>
+    `<button type="button" class="chip${m.all ? " all" : ""}${on ? " on" : ""}" ${attr} style="--h:${m.hue}" aria-pressed="${on}" title="${esc(title)}">${icon(m.icon)}${esc(m.short)}</button>`;
+  const tileHtml = (m, attr, i) => `<button type="button" class="dtile" ${attr} style="--h:${m.hue};--i:${i}">
+      <span class="dtile-ic">${icon(m.icon)}</span><b>${esc(m.label)}</b><small>${esc(m.sub || "")}</small>${m.badge ? `<span class="dtile-badge">${esc(m.badge)}</span>` : icon("arrow-up-right", "go-ic")}</button>`;
+  const domainMeta = (k, label) => ({ icon: "grid", hue: 250, short: label, ...DOMAIN_META[k], label });
+
+  function renderChips() {
+    const all = { icon: "grid", hue: 250, short: "Tous", all: true };
+    const q = fold($("#q").value.trim());
+    $("#domain-chips").innerHTML = isGame()
+      ? chipHtml(all, 'data-topic=""', !q, "Tous les métiers techniques") +
+        GAME_TOPICS.map((t) => chipHtml(t, `data-topic="${esc(t.q)}"`, q === fold(t.q), t.label || t.short)).join("")
+      : chipHtml(all, 'data-domain=""', !state.domain, "Tous les métiers 42") +
+        Object.entries(state.domains).filter(([k]) => k !== "game")   // le jeu video a son propre espace, juste a cote
+          .map(([k, label]) => chipHtml(domainMeta(k, label), `data-domain="${esc(k)}"`, state.domain === k, label)).join("");
+  }
+  function renderTiles() {
+    const box = $("#home-domains"), set = isGame() ? "game" : "42";
+    if (box.dataset.set === set) return;
+    box.classList.toggle("swap", !!box.dataset.set);   // changement d'espace : apparition plus rapide
+    box.dataset.set = set;
+    box.innerHTML = isGame()
+      ? GAME_TOPICS.slice(0, 6).map((t, i) => tileHtml(t, `data-topic="${esc(t.q)}"`, i)).join("")
+      : Object.entries(state.domains).map(([k, label], i) => tileHtml(domainMeta(k, label), `data-domain="${esc(k)}"`, i)).join("");
+  }
+  function pickShortcut(e) {
+    const b = e.target.closest("[data-domain], [data-topic]");
+    if (!b) return;
+    if ("topic" in b.dataset) $("#q").value = b.dataset.topic;
+    else if (b.dataset.domain === "game") switchScope("game");
+    else state.domain = b.dataset.domain;
+    runSearch();
+  }
+  $("#domain-chips").addEventListener("click", pickShortcut);
+  $("#home-domains").addEventListener("click", pickShortcut);
+  // molette : fait defiler les raccourcis qui depassent (puis la page, une fois au bout)
+  $("#domain-chips").addEventListener("wheel", (e) => {
+    const el = e.currentTarget, before = el.scrollLeft;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    el.scrollLeft += e.deltaY;
+    if (el.scrollLeft !== before) e.preventDefault();
+  }, { passive: false });
+
+  const syncContrat = () => $$("[data-contrat]").forEach((b) => b.classList.toggle("on", b.dataset.contrat === state.contrat));
+  const syncKind = () => {
+    $$("[data-kind]").forEach((b) => b.classList.toggle("on", b.dataset.kind === state.kind));
+    $$("[data-gkind]").forEach((b) => {
+      const n = state.gkinds[b.dataset.gkind];
+      b.classList.toggle("on", b.dataset.gkind === state.gkind);
+      $(".n", b).textContent = n == null ? "" : fmtInt(n);
+    });
+  };
+  const syncToggles = () => $("#contact-only").setAttribute("aria-pressed", String(state.contactOnly));
+  // les studios ne publient pas de contact direct : ce filtre n'existe pas dans l'espace jeu video
+  const contactFilter = () => state.contactOnly && (state.favOnly || !isGame());
+  $$("[data-contrat]").forEach((b) => b.addEventListener("click", () => {
+    if (state.contrat === b.dataset.contrat) return;
+    state.contrat = b.dataset.contrat; syncContrat(); runSearch();
+  }));
+  $$("[data-kind]").forEach((b) => b.addEventListener("click", () => {
+    if (state.kind === b.dataset.kind) return;
+    state.kind = b.dataset.kind; syncKind(); runSearch();
+  }));
+  function setGameKind(kind) {
+    if (state.gkind === kind) return;
+    state.gkind = kind; syncKind(); runSearch();
+  }
+  $$("[data-gkind]").forEach((b) => b.addEventListener("click", () => setGameKind(b.dataset.gkind)));
+  $("#distance").addEventListener("change", (e) => {
+    state.distance = parseDist(e.target.value);
+    // toute la France : d'abord les offres les plus proches de la ville choisie
+    if (state.distance === "all" && state.loc) { state.sort = "distance"; $("#sort").value = "distance"; }
+    runSearch();
+  });
+  $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; renderResults(); });
+  $("#contact-only").addEventListener("click", () => { state.contactOnly = !state.contactOnly; syncToggles(); renderResults(); });
+  $("#source-chips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-source]");
+    if (!b) return;
+    const id = b.dataset.source;
+    if (state.hiddenSources.has(id)) state.hiddenSources.delete(id); else state.hiddenSources.add(id);
+    renderResults();
+  });
+  $("#fav-only").addEventListener("click", () => {
+    state.favOnly = !state.favOnly;
+    syncFav();
+    state.selectedId = null;
+    state.animateFrom = 0;
+    if (!state.favOnly && !state.searched) { goHome(); return; }
+    setMode(true);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    document.title = `${state.favOnly ? "Mes favoris" : contextLabel()} · liotlec alternative`;
+    renderResults();
+  });
+
+  /* ================================================================ espaces : France / International / Jeu vidéo */
+  const SCOPES = {   // espace -> exemple affiche dans le champ de recherche
+    fr: "Métier, techno, entreprise…", intl: "Métier, techno… (en anglais)", game: "Gameplay, moteur, studio…",
+  };
+  function setScope(scope) {
+    state.scope = scope in SCOPES ? scope : "fr";
+    $$("[data-scope]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scope === state.scope)));
+    $("#q").placeholder = SCOPES[state.scope];
+    syncPlace();
+    renderTiles();
+    renderChips();
+  }
+  // champs de lieu affiches (voir les classes de <body> dans index.html)
+  function syncPlace() {
+    const cl = document.body.classList;
+    for (const s of Object.keys(SCOPES)) cl.toggle(`scope-${s}`, s === state.scope);
+    cl.toggle("use-loc", inFrance());
+    cl.toggle("use-city", !inFrance());
+    $("#city").placeholder = state.scope === "intl" && state.country === "remote" ? "Zone (ex. Europe)" : "Ville (optionnel)";
+  }
+  const placeCode = () => (state.scope === "intl" ? state.country : isGame() ? state.zone : "fr");
+  function setZone(zone) {
+    state.zone = zone in state.zones ? zone : "fr";
+    $("#zone").value = state.zone;
+  }
+  function switchScope(scope) {
+    // "gameplay", "moteur"... ne servent que dans l'espace jeu video
+    if (isGame() && GAME_TOPICS.some((t) => fold(t.q) === fold($("#q").value.trim()))) $("#q").value = "";
+    // on continue a chercher au meme endroit, si l'autre espace y a des offres
+    if (scope === "game") setZone(state.scope === "fr" ? "fr" : state.zones[state.country] ? state.country : "world");
+    else if (scope === "intl" && (state.coverage[state.zone] || []).length) $("#country").value = state.country = state.zone;
+    setScope(scope);
+    if (!inFrance() && state.cityFor !== placeCode()) $("#city").value = "";   // ville d'un autre pays
+  }
+  $$("[data-scope]").forEach((b) => b.addEventListener("click", () => {
+    if (state.scope === b.dataset.scope) return;
+    switchScope(b.dataset.scope);
+    if (isResults()) runSearch();
+    else if (!isGame()) (state.scope === "intl" ? $("#country") : locInput).focus();
+    else if (wide.matches) $("#q").focus();
+  }));
+  $("#country").addEventListener("change", (e) => {
+    state.country = e.target.value;
+    $("#city").value = "";
+    syncPlace();
+    if (isResults()) runSearch();
+  });
+  $("#zone").addEventListener("change", (e) => {
+    setZone(e.target.value);
+    $("#city").value = "";
+    syncPlace();
+    if (isResults()) runSearch();
+  });
+  $("#city").addEventListener("input", () => { state.cityFor = placeCode(); });
+  function renderZones() {
+    const { fr = "France", world, ...others } = state.zones;
+    const opt = ([c, n]) => `<option value="${esc(c)}">${esc(n)}</option>`;
+    $("#zone").innerHTML = opt(["fr", fr]) + (world ? opt(["world", world]) : "") +
+      `<optgroup label="Par pays">${Object.entries(others).map(opt).join("")}</optgroup>`;
+    $("#zone").value = state.zone;
+  }
+  function renderCountries() {
+    const live = [], later = [];
+    for (const [code, name] of Object.entries(state.countries)) ((state.coverage[code] || []).length ? live : later).push([code, name]);
+    const opt = ([c, n]) => `<option value="${esc(c)}">${esc(n)}</option>`;
+    $("#country").innerHTML =
+      (live.length ? `<optgroup label="Disponibles maintenant">${live.map(opt).join("")}</optgroup>` : "") +
+      (later.length ? `<optgroup label="Avec une clé gratuite (Adzuna, Jooble)">${later.map(opt).join("")}</optgroup>` : "");
+    if (!state.countries[state.country]) state.country = (live[0] || later[0] || ["de"])[0];
+    $("#country").value = state.country;
+  }
+
+  // encadres "Partir a l'etranger" / "Trouver une alternance dans le jeu video" :
+  // ouverts au depart (sauf sur petit ecran), puis comme on les a laisses
+  const INFO_KEY = "liotlec:infos";
+  let infos = {};
+  try { infos = JSON.parse(localStorage.getItem(INFO_KEY) || "{}") || {}; } catch { /* valeur illisible */ }
+  $$(".intl-info").forEach((d) => {
+    d.open = infos[d.id] ?? innerWidth > 760;
+    $("summary", d).addEventListener("click", () => {
+      infos[d.id] = !d.open;
+      try { localStorage.setItem(INFO_KEY, JSON.stringify(infos)); } catch { /* stockage indisponible */ }
+    });
+  });
+
+  /* ================================================================ accueil <-> resultats */
+  const isResults = () => document.body.classList.contains("is-results");
+  function setMode(results, animate = true) {
+    if (isResults() === results) return;
+    const apply = () => {
+      document.body.classList.toggle("is-results", results);
+      document.body.classList.toggle("is-home", !results);
+    };
+    if (animate) transition(apply); else apply();
+    if (!results) closeSheet({ silent: true });
+  }
+  function goHome() {
+    state.favOnly = false;
+    syncFav();
+    if (location.search) history.pushState(null, "", "/");
+    setMode(false);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    document.title = DEFAULT_TITLE;
+  }
+  $("#brand").addEventListener("click", (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    if (isResults()) goHome();
+  });
+
+  /* ================================================================ recherche */
+  $("#search-form").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
+  $("#more").addEventListener("click", () => { state.page += 1; runSearch({ append: true, push: false }); });
+
+  function setLoading(on, append = false) {
+    $("#progress").classList.toggle("on", on);
+    $("#go").classList.toggle("busy", on && !append);
+    const more = $("#more");
+    more.disabled = on;
+    more.classList.toggle("busy", on && append);
+  }
+
+  async function runSearch({ append = false, push = true, animate = true } = {}) {
+    state.q = $("#q").value.trim();
+    state.country = $("#country").value || state.country;
+    state.city = $("#city").value.trim();
+    renderChips();
+    // lieu tape mais pas choisi dans la liste : on prend la premiere commune trouvee
+    if (inFrance() && !state.loc && locInput.value.trim()) {
+      const [first] = await fetchCommunes(locInput.value).catch(() => []);
+      if (first) pickLoc(first);
+      else { toast("Lieu introuvable : recherche dans toute la France", "info"); locInput.value = ""; }
+    }
+    suggestions = []; renderSuggest();
+    // rayon et tri par distance n'ont de sens qu'autour d'une ville
+    $("#distance").closest("label").hidden = !state.loc;
+    $("#sort").closest("label").hidden = !state.loc;
+    if (!state.loc) { state.sort = "date"; $("#sort").value = "date"; }
+    if (!append) { state.page = 0; state.offers = []; state.selectedId = null; state.hiddenSources.clear(); }
+    if (state.favOnly) { state.favOnly = false; syncFav(); }
+    state.searched = true;
+    setMode(true, animate);
+    if (!append) window.scrollTo({ top: 0, behavior: "instant" });
+    if (push) pushUrl();
+    document.title = `${contextLabel()} · liotlec alternative`;
+
+    const params = new URLSearchParams({ q: state.q, page: state.page });
+    if (isGame()) {
+      params.set("scope", "game"); params.set("zone", state.zone); params.set("kind", state.gkind);
+    } else {
+      params.set("domain", state.domain);
+      if (state.scope === "intl") { params.set("scope", "intl"); params.set("country", state.country); params.set("kind", state.kind); }
+      else params.set("contrat", state.contrat);
+    }
+    if (!inFrance()) {
+      params.set("city", state.city);
+    } else {
+      params.set("distance", state.distance);
+      if (state.loc) {
+        params.set("commune", state.loc.code); params.set("ville", state.loc.nom);
+        params.set("lat", state.loc.lat); params.set("lon", state.loc.lon);
+      }
+    }
+
+    const id = ++state.reqId;
+    setLoading(true, append);
+    if (!append) renderSkeleton();
+    try {
+      if (isGame() && state.status && !state.status.zones) {   // page a jour, mais ancien serveur encore ouvert
+        throw new Error("L'espace jeu vidéo vient d'être ajouté : ferme la fenêtre noire de lancer.bat, relance lancer.bat, puis recharge cette page.");
+      }
+      const res = await fetch(`/api/search?${params}`);
+      const data = await res.json().catch(() => ({}));
+      if (id !== state.reqId) return;   // une recherche plus recente est en cours
+      if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`);
+      const before = state.offers.length;
+      if (append) {
+        const ids = new Set(state.offers.map((o) => o.id));
+        state.offers = state.offers.concat((data.offers || []).filter((o) => !ids.has(o.id)));
+      } else {
+        state.offers = data.offers || [];
+      }
+      state.lastSources = data.sources || [];
+      state.missing = data.missing || [];
+      state.gkinds = data.kinds || {};
+      syncKind();
+      state.total = data.total || 0;
+      state.hasMore = !!data.hasMore;
+      state.elapsed = data.elapsed || 0;
+      state.error = "";
+      state.animateFrom = append ? before : 0;
+      renderResults({ animateCount: !append });
+    } catch (err) {
+      if (id !== state.reqId) return;
+      const msg = err instanceof TypeError
+        ? "Le serveur ne répond pas. Vérifie que la fenêtre de lancer.bat est bien ouverte, puis réessaie."
+        : err.message || String(err);
+      if (append) {
+        state.page = Math.max(0, state.page - 1);
+        toast("Impossible de charger plus d'offres", "info");
+      } else {
+        state.error = msg;
+        state.offers = []; state.total = 0; state.hasMore = false;
+        renderResults();
+      }
+    } finally {
+      if (id === state.reqId) setLoading(false);
+    }
+  }
+
+  const GKIND_URL = { alt: "alternance", all: "tous" };   // stage : valeur par defaut, absente de l'adresse
+  function pushUrl() {
+    const p = new URLSearchParams();
+    if (isGame()) p.set("espace", "jeu-video");
+    if (state.q) p.set("q", state.q);
+    if (state.domain && !isGame()) p.set("domaine", state.domain);
+    if (state.scope === "intl") {
+      p.set("espace", "international");
+      p.set("pays", state.country);
+      if (state.kind !== "stage") p.set("type", state.kind);
+    } else if (isGame()) {
+      if (state.zone !== "fr") p.set("zone", state.zone);
+      if (state.gkind !== "stage") p.set("type", GKIND_URL[state.gkind]);
+    } else if (state.contrat !== "apprentissage") {
+      p.set("contrat", state.contrat);
+    }
+    if (!inFrance()) {
+      if (state.city) p.set("ville", state.city);
+    } else {
+      if (state.loc) {
+        p.set("ville", state.loc.nom); p.set("commune", state.loc.code); p.set("cp", state.loc.cp);
+        p.set("lat", state.loc.lat); p.set("lon", state.loc.lon);
+      }
+      if (state.distance !== 30) p.set("rayon", state.distance);
+    }
+    if (!p.toString()) p.set("espace", "france");   // recherche sans critere : l'URL garde la trace des resultats
+    history.pushState(null, "", `/?${p}`);
+  }
+
+  function readUrl() {
+    const p = new URLSearchParams(location.search);
+    if (![...p.keys()].length) return false;
+    const pays = p.get("pays");
+    let scope = { international: "intl", "jeu-video": "game" }[p.get("espace")] || "fr", zone = p.get("zone") || "fr";
+    if (p.get("domaine") === "game" && scope !== "game") {   // anciens liens : le jeu video a maintenant son espace
+      if (scope === "intl") zone = state.zones[pays] ? pays : "world";
+      scope = "game";
+    }
+    $("#q").value = p.get("q") || "";
+    if (scope === "intl") {
+      if (pays && state.countries[pays]) { state.country = pays; $("#country").value = pays; }
+      state.kind = p.get("type") === "all" ? "all" : "stage";
+    } else if (scope === "game") {
+      setZone(zone);
+      state.gkind = Object.keys(GKIND_URL).find((k) => GKIND_URL[k] === p.get("type")) || "stage";
+    }
+    syncKind();
+    setScope(scope);
+    if (!inFrance()) {
+      $("#city").value = p.get("ville") || "";
+      state.cityFor = placeCode();
+    } else if (p.get("commune")) {
+      pickLoc({ nom: p.get("ville") || "", code: p.get("commune"), cp: p.get("cp") || "", dep: "", lat: p.get("lat"), lon: p.get("lon") });
+    } else {
+      pickLoc(null);
+    }
+    state.domain = p.get("domaine") || "";
+    if (state.domain === "game" || !(state.domain in state.domains)) state.domain = "";   // jeu video, ou ancien domaine (ex. support)
+    state.contrat = ["pro", "tous"].includes(p.get("contrat")) ? p.get("contrat") : "apprentissage";
+    state.distance = parseDist(p.get("rayon"));
+    $("#distance").value = String(state.distance);
+    state.sort = state.distance === "all" && state.loc ? "distance" : "date";
+    $("#sort").value = state.sort;
+    syncContrat();
+    return true;
+  }
+
+  let ignorePop = false;
+  window.addEventListener("popstate", () => {
+    if (ignorePop) { ignorePop = false; return; }
+    if ($("#detail").classList.contains("open")) { closeSheet({ silent: true }); return; }   // "retour" ferme la feuille
+    if (readUrl()) runSearch({ push: false });
+    else { state.favOnly = false; syncFav(); setMode(false); document.title = DEFAULT_TITLE; }
+  });
+
+  /* ================================================================ rendu de la liste */
+  function contextLabel() {
+    const dom = isGame() ? "Jeu vidéo" : state.domain ? (DOMAIN_META[state.domain]?.short || state.domains[state.domain]) : "";
+    let where;
+    if (!inFrance()) {
+      const country = isGame() ? state.zones[state.zone] : state.countries[state.country];
+      where = [country || placeCode(), state.city].filter(Boolean).join(", ");
+    } else if (!state.loc) where = "Toute la France";
+    else where = state.distance === "all" ? `Toute la France, autour de ${state.loc.nom}` : `${state.loc.nom} · ${state.distance} km`;
+    return [state.q && `« ${state.q} »`, dom, where].filter(Boolean).join(" · ");
+  }
+
+  function visibleList() {
+    let list = state.favOnly ? [...favs.values()] : state.offers.filter((o) => !state.hiddenSources.has(o.source));
+    if (contactFilter()) list = list.filter(hasContact);
+    if (!inFrance() || state.favOnly) return list;
+    if (state.sort === "distance") return [...list].sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9));
+    return [...list].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  }
+
+  function countUp(el, to, animate) {
+    cancelAnimationFrame(countUp.raf);
+    if (!animate || reduceMotion.matches || to < 2) { el.textContent = fmtInt(to); return; }
+    const t0 = performance.now(), dur = 750;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      el.textContent = fmtInt(Math.round(to * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) countUp.raf = requestAnimationFrame(step);
+    };
+    countUp.raf = requestAnimationFrame(step);
+  }
+
+  function renderHead(list, animate) {
+    const countEl = $("#count");
+    if (state.favOnly) {
+      countUp(countEl, list.length, false);
+      $("#count-label").textContent = list.length > 1 ? "favoris" : "favori";
+      $("#stats").textContent = "Enregistrés sur cet ordinateur";
+      return;
+    }
+    countUp(countEl, state.total, animate);
+    $("#count-label").textContent = state.total > 1 ? "offres" : "offre";
+    const parts = [contextLabel()];
+    if (state.lastSources.length) parts.push(`${Math.max(state.elapsed || 0, 0.01).toFixed(2).replace(".", ",")} s`);
+    if (contactFilter() || state.hiddenSources.size) {
+      parts.push(`${list.length} affichée${list.length > 1 ? "s" : ""} sur ${state.offers.length} chargée${state.offers.length > 1 ? "s" : ""}`);
+    }
+    $("#stats").textContent = parts.join(" · ");
+  }
+
+  function renderSourceChips() {
+    const el = $("#source-chips");
+    if (state.favOnly || state.error) { el.innerHTML = ""; return; }
+    const chips = state.lastSources.map((s) => {
+      if (s.error) return `<span class="src err" title="${esc(s.error)}"><span class="dot err"></span>${esc(s.label)} · indisponible</span>`;
+      const off = state.hiddenSources.has(s.id);
+      const n = state.offers.filter((o) => o.source === s.id).length;
+      return `<button type="button" class="src${off ? " off" : ""}" data-source="${esc(s.id)}" aria-pressed="${!off}" title="${off ? "Afficher" : "Masquer"} les offres ${esc(s.label)}"><span class="dot live"></span><span class="lbl">${esc(s.label)}</span><span class="n">${n}</span></button>`;
+    });
+    if (state.lastSources.length && state.missing.length) {
+      const n = state.missing.length;
+      chips.push(`<button type="button" class="src add" data-open-sources title="Sources activables avec une clé gratuite">${icon("plus")}${n} source${n > 1 ? "s" : ""} de plus</button>`);
+    }
+    el.innerHTML = chips.join("");
+  }
+
+  function cardHtml(o, i) {
+    const c = o.contact || {};
+    const isFav = favs.has(o.id);
+    const spont = isSpont(o);
+    const enter = i >= state.animateFrom;
+    const tags = [
+      spont ? `<span class="tag tag-spont">${icon("send")}<span>Candidature spontanée</span></span>`
+        : o.contract ? `<span class="tag" title="${esc(o.contract)}"><span>${esc(shortContract(o.contract))}</span></span>` : "",
+      o.distance != null ? `<span class="tag tag-dist">${icon("pin")}<span>${fmtKm(o.distance)}</span></span>` : "",
+      o.salary ? `<span class="tag">${icon("coin")}<span>${esc(o.salary)}</span></span>` : "",
+    ].join("");
+    const sub = [byCompany(o) ? o.sector : o.company, shortPlace(o)].filter(Boolean).map(esc).join('<span class="sep">·</span>');
+    return `<article class="card${enter ? " enter" : ""}${o.id === state.selectedId ? " selected" : ""}" data-id="${esc(o.id)}"${enter ? ` style="--i:${Math.min(i - state.animateFrom, 14)}"` : ""}>
+      <button type="button" class="card-hit" aria-label="${esc(displayTitle(o))}, ${esc(o.company)}"></button>
+      ${avatarHtml(o)}
+      <h3 class="card-title">${highlight(displayTitle(o), state.q)}</h3>
+      <p class="card-sub">${sub}</p>
+      <div class="card-tags">${tags}</div>
+      <button type="button" class="fav-btn${isFav ? " on" : ""}" data-fav data-fav-id="${esc(o.id)}" aria-pressed="${isFav}" aria-label="Favori" title="${isFav ? "Retirer des favoris" : "Ajouter aux favoris"}">${icon("star")}</button>
+      <span class="card-date${isFresh(o.date) ? " fresh" : ""}"${isFresh(o.date) ? ' title="Publiée il y a moins de 3 jours"' : ""}>${esc(relDate(o.date))}</span>
+      ${NO_CONTACT.has(o.source) ? "" : `<span class="card-contact">
+        <span class="ci${c.phone ? " on" : ""}" title="${c.phone ? "Téléphone publié" : "Pas de téléphone publié"}">${icon("phone")}</span>
+        <span class="ci${c.email ? " on" : ""}" title="${c.email ? "Mail publié" : "Pas de mail publié"}">${icon("mail")}</span>
+      </span>`}
+    </article>`;
+  }
+
+  function stateHtml(ic, title, text, acts = [], extra = "") {
+    const buttons = acts.map(([a, label, i]) => `<button type="button" class="chip-btn" data-action="${a}">${icon(i)}${esc(label)}</button>`).join("");
+    return `<div class="state"><div class="state-art">${icon(ic)}</div><h3>${esc(title)}</h3><p>${text}</p>${extra}${buttons ? `<div class="state-actions">${buttons}</div>` : ""}</div>`;
+  }
+  function emptyHtml() {
+    const acts = [], n = state.gkinds;
+    let text = "Essaie d'élargir ta recherche :";
+    if (contactFilter()) acts.push(["contact-off", "Afficher aussi sans contact", "phone"]);
+    if (state.hiddenSources.size) acts.push(["show-sources", "Réafficher toutes les sources", "layers"]);
+    if (isGame()) {
+      if (state.gkind === "alt" && n.stage) acts.push(["game-stage", `Avec les stages (${fmtInt(n.stage)})`, "plus"]);
+      if (state.gkind !== "all" && n.all) {
+        acts.push(["game-all", `Voir les CDI et CDD (${fmtInt(n.all)})`, "briefcase"]);
+        text = `Pas ${state.gkind === "alt" ? "d'alternance" : "de stage ni d'alternance"} en ce moment, mais des studios recrutent sur d'autres contrats : un bon moyen de savoir à qui envoyer une candidature spontanée.`;
+      }
+    }
+    if (state.q) acts.push(["clear-q", `Sans « ${state.q} »`, "x"]);
+    if (state.domain && !isGame()) acts.push(["all-domains", "Tous les métiers 42", "grid"]);
+    if (state.scope === "fr") {
+      text = "Les offres d'alternance tech sont surtout publiées entre mars et juillet. En attendant, élargis ta recherche :";
+      if (state.contrat !== "tous") acts.push(["contract-all", "Apprentissage + contrat pro", "briefcase"]);
+    }
+    if (inFrance() && state.loc && state.distance !== "all") {
+      if (state.distance < 100) acts.push(["radius-100", "Rayon 100 km", "locate"]);
+      acts.push(["radius-all", "Toute la France", "pin"]);
+    }
+    if (isGame()) acts.push(state.zone === "world" ? ["zone-fr", "Chercher en France", "pin"] : ["zone-world", "Chercher à l'étranger", "globe"]);
+    if (state.scope === "intl" && state.kind === "stage") acts.push(["kind-all", "Tous les postes", "briefcase"]);
+    return stateHtml("search", "Aucune offre pour cette recherche", text, acts);
+  }
+  function noSourceHtml() {
+    const where = state.scope === "intl" ? (state.countries[state.country] || state.country.toUpperCase()) : "la France";
+    const keys = state.missing.map((m) =>
+      `<li><span class="k-name">${esc(m.label)}</span><code>${esc(m.needs)}</code>${m.signup ? `<a class="k-link" href="${esc(m.signup)}" target="_blank" rel="noopener">Créer une clé${icon("arrow-up-right")}</a>` : ""}</li>`).join("");
+    const avail = state.scope === "intl"
+      ? Object.entries(state.coverage).filter(([, v]) => v.length).map(([cc]) =>
+        `<button type="button" class="chip-btn" data-country="${esc(cc)}">${icon(cc === "remote" ? "globe" : "pin")}${esc(state.countries[cc] || cc)}</button>`).join("")
+      : "";
+    const text = `${state.scope === "intl" ? "Les offres de ce pays viennent d'Adzuna ou de Jooble." : "Aucune source France n'est configurée."} Ajoute une de ces clés gratuites dans <code>.env</code>, puis relance <code>lancer.bat</code> :`;
+    const extra = (keys ? `<ul class="keys">${keys}</ul>` : "") +
+      (avail ? `<p class="state-sub">Déjà disponible sans clé :</p><div class="state-actions">${avail}</div>` : "");
+    return stateHtml("key", `Aucune source pour ${where} pour l'instant`, text, [], extra);
+  }
+  const favEmptyHtml = () => (favs.size && state.contactOnly
+    ? stateHtml("phone", "Aucun favori avec contact", "Tes favoris n'ont ni téléphone ni mail publié.", [["contact-off", "Afficher tous mes favoris", "star"]])
+    : stateHtml("star", "Aucun favori pour l'instant", "Clique sur l'étoile d'une offre pour la retrouver ici, même après avoir fermé l'appli."));
+  const errorHtml = () => stateHtml("info", "La recherche a échoué", esc(state.error), [["retry", "Réessayer", "refresh"]]);
+
+  function renderSkeleton() {
+    $("#results").innerHTML = Array.from({ length: 6 }, (_, i) =>
+      `<div class="skel" style="--i:${i}" aria-hidden="true"><span class="sk-av"></span><span class="sk-l1"></span><span class="sk-l2"></span><span class="sk-l3"></span></div>`).join("");
+    $("#results").setAttribute("aria-busy", "true");
+    $("#source-chips").innerHTML = "";
+    $("#more").hidden = true;
+    cancelAnimationFrame(countUp.raf);
+    $("#count").textContent = "…";
+    $("#count-label").textContent = "offres";
+    $("#stats").textContent = `Recherche en cours · ${contextLabel()}`;
+    document.body.classList.remove("fav-view");
+    if (wide.matches) {
+      $("#detail-body").innerHTML = `<div class="d-wrap d-skel" aria-hidden="true">
+        <div class="ds-head"><span class="ds-av"></span><div><span class="ds-l1"></span><span class="ds-l2"></span><span class="ds-l3"></span></div></div>
+        <span class="ds-btn"></span><span class="ds-block"></span><span class="ds-block tall"></span></div>`;
+    }
+  }
+
+  function renderResults({ animateCount = false } = {}) {
+    document.body.classList.toggle("fav-view", state.favOnly);
+    renderSourceChips();
+    const list = visibleList();
+    state.view = list;
+    renderHead(list, animateCount);
+    const box = $("#results");
+    if (state.error && !state.favOnly) box.innerHTML = errorHtml();
+    else if (!state.favOnly && !state.lastSources.length) box.innerHTML = noSourceHtml();
+    else if (!list.length) box.innerHTML = state.favOnly ? favEmptyHtml() : emptyHtml();
+    else box.innerHTML = list.map(cardHtml).join("");
+    box.setAttribute("aria-busy", "false");
+    $("#more").hidden = state.favOnly || !!state.error || !state.hasMore;
+    state.animateFrom = Infinity;
+    // panneau de detail : garde l'offre choisie si elle est encore visible
+    if (state.selectedId && list.some((o) => o.id === state.selectedId)) return;
+    state.selectedId = null;
+    if (list.length && wide.matches) select(list[0].id);
+    else { showDetailEmpty(); closeSheet({ silent: true }); }
+  }
+
+  $("#results").addEventListener("click", (e) => {
+    const act = e.target.closest("[data-action]");
+    if (act) return doAction(act.dataset.action);
+    const cc = e.target.closest("[data-country]");
+    if (cc) {
+      state.country = cc.dataset.country;
+      $("#country").value = state.country;
+      $("#city").value = "";
+      syncPlace();
+      return runSearch();
+    }
+    const card = e.target.closest(".card");
+    if (!card) return;
+    if (e.target.closest("[data-fav]")) return toggleFav(card.dataset.id);
+    select(card.dataset.id);
+  });
+
+  function doAction(a) {
+    switch (a) {
+      case "contact-off": state.contactOnly = false; syncToggles(); renderResults(); break;
+      case "show-sources": state.hiddenSources.clear(); renderResults(); break;
+      case "clear-q": $("#q").value = ""; runSearch(); break;
+      case "all-domains": state.domain = ""; runSearch(); break;
+      case "contract-all": state.contrat = "tous"; syncContrat(); runSearch(); break;
+      case "radius-100": state.distance = 100; $("#distance").value = "100"; runSearch(); break;
+      case "radius-all":
+        state.distance = "all"; $("#distance").value = "all";
+        state.sort = "distance"; $("#sort").value = "distance";
+        runSearch(); break;
+      case "kind-all": state.kind = "all"; syncKind(); runSearch(); break;
+      case "game-stage": setGameKind("stage"); break;
+      case "game-all": setGameKind("all"); break;
+      case "zone-fr": case "zone-world":
+        setZone(a.slice(5)); $("#city").value = ""; syncPlace();
+        runSearch(); break;
+      case "retry": runSearch({ push: false }); break;
+      default: break;
+    }
+  }
+
+  /* ================================================================ panneau de detail */
+  function mailtoHref(o) {
+    let subject, body;
+    if (o.country && !FRENCH_SPEAKING.includes(o.country)) {
+      // offre a l'etranger dans un pays non francophone : modele en anglais
+      subject = `Application – ${o.title}`;
+      body = `Dear ${o.contact.name || "Hiring Team"},\n\n` +
+        `I am writing regarding your opening "${o.title}".\n` +
+        `I am a software engineering student at 42 (peer-to-peer coding school, France) and I am looking for an international experience starting in November 2027.\n\n` +
+        `Please find my CV attached. I would be glad to discuss this opportunity with you.\n\nKind regards,\n`;
+    } else {
+      subject = `Candidature ${o.country ? "" : "alternance "}– ${o.title}`;
+      body = `Bonjour${o.contact.name ? " " + o.contact.name : ""},\n\n` +
+        `Je vous contacte au sujet de votre offre « ${o.title} ».\n` +
+        (o.country
+          ? `Étudiant(e) à 42, je recherche une expérience à l'international à partir de novembre 2027 et votre offre correspond à mon projet.\n\n`
+          : `Étudiant(e) à 42, je recherche une alternance à partir de novembre 2027 et votre offre correspond à mon projet.\n\n`) +
+        `Vous trouverez mon CV en pièce jointe. Je reste disponible pour un échange.\n\nBien cordialement,\n`;
+    }
+    return `mailto:${o.contact.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  }
+
+  function detailHtml(o) {
+    const c = o.contact || {};
+    const spont = isSpont(o);
+    const isFav = favs.has(o.id);
+    const apply = c.applyUrl || o.url;
+    const tel = c.phone ? c.phone.replace(/[^\d+]/g, "") : "";
+    const facts = [
+      ["Contrat", o.contract, "briefcase"],
+      ["Durée", o.duration && o.duration !== o.contract ? o.duration : "", "clock"],
+      ["Rythme", o.schedule, "calendar"],
+      ["Salaire", o.salary, "coin"],
+      ["Expérience", o.experience, "user"],
+      ["Secteur", o.sector, "building"],
+      ["Publiée le", fullDate(o.date), "calendar"],
+    ].filter(([, v]) => v);
+    const company = o.companyUrl
+      ? `<a href="${esc(o.companyUrl)}" target="_blank" rel="noopener">${esc(o.company)}${icon("arrow-up-right")}</a>`
+      : esc(o.company);
+    const rows = [
+      c.name ? `<div class="c-row"><span class="c-ic">${icon("user")}</span><span class="c-val">${esc(c.name)}</span></div>` : "",
+      c.phone ? `<div class="c-row"><span class="c-ic">${icon("phone")}</span><a class="c-val" href="tel:${esc(tel)}">${esc(c.phone)}</a><button type="button" class="mini-btn" data-copy="${esc(c.phone)}" title="Copier le numéro" aria-label="Copier le numéro">${icon("copy")}</button></div>` : "",
+      c.email ? `<div class="c-row"><span class="c-ic">${icon("mail")}</span><a class="c-val" href="${esc(mailtoHref(o))}">${esc(c.email)}</a><button type="button" class="mini-btn" data-copy="${esc(c.email)}" title="Copier l'adresse" aria-label="Copier l'adresse">${icon("copy")}</button></div>` : "",
+    ].join("");
+    const studio = o.source === "studios", afjv = o.source === "afjv";
+    const note = byCompany(o)
+      ? "Cette entreprise recrute régulièrement des alternants, sans offre publiée en ce moment. Envoie-lui une candidature spontanée avec le bouton ci-dessus."
+      : spont ? "Ce studio accepte les candidatures spontanées : postule avec le bouton ci-dessus, en précisant que tu cherches une alternance à partir de novembre 2027."
+        : studio ? "Ce studio reçoit les candidatures sur son site : postule avec le bouton ci-dessus."
+          : afjv ? "Les missions et la façon de postuler sont dans l'annonce complète, sur le site de l'AFJV."
+            : "Pas de téléphone ni de mail publié pour cette offre : postule via l'annonce d'origine.";
+    const contact = hasContact(o) ? rows : `<p class="d-note">${note}</p>`;
+    const via = studio ? "le site du studio" : o.sourceLabel;
+    const map = o.lat && o.lon
+      ? `<a href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(o.lat)}&mlon=${encodeURIComponent(o.lon)}#map=14/${encodeURIComponent(o.lat)}/${encodeURIComponent(o.lon)}" target="_blank" rel="noopener">${icon("map")}Voir sur la carte</a>`
+      : "<span></span>";
+    return `<div class="d-wrap">
+      <div class="d-head">
+        ${avatarHtml(o, true)}
+        <div>
+          <p class="d-company">${company}</p>
+          <h2 class="d-title">${highlight(displayTitle(o), state.q)}</h2>
+          <p class="d-place">${icon("pin")}<span>${esc(o.location || "Lieu non précisé")}</span>${o.distance != null ? `<b>${fmtKm(o.distance)}</b>` : ""}</p>
+        </div>
+      </div>
+      <div class="d-badges">
+        ${spont ? `<span class="tag tag-spont">${icon("send")}<span>Candidature spontanée</span></span>` : ""}
+        ${isFresh(o.date) ? `<span class="tag tag-new"><span>Nouveau</span></span>` : ""}
+        ${o.date ? `<span class="tag">${icon("clock")}<span>${esc(relDate(o.date))}</span></span>` : ""}
+        ${via ? `<span class="tag">${icon("layers")}<span>via ${esc(via)}</span></span>` : ""}
+      </div>
+      <div class="d-actions">
+        ${apply ? `<a class="btn btn-primary" href="${esc(apply)}" target="_blank" rel="noopener">${spont ? "Candidater" : afjv ? "Voir l'annonce complète" : c.applyUrl ? "Postuler" : "Voir l'offre"}${icon("arrow-up-right")}</a>` : ""}
+        ${c.email ? `<a class="btn" href="${esc(mailtoHref(o))}">${icon("mail")}Écrire</a>` : ""}
+        ${c.phone ? `<a class="btn" href="tel:${esc(tel)}">${icon("phone")}Appeler</a>` : ""}
+        <button type="button" class="fav-btn${isFav ? " on" : ""}" data-fav data-fav-id="${esc(o.id)}" aria-pressed="${isFav}" aria-label="Favori" title="${isFav ? "Retirer des favoris" : "Ajouter aux favoris"}">${icon("star")}</button>
+      </div>
+      <section class="d-card"><h3>${icon("phone")}Contact recruteur</h3>${contact}</section>
+      ${facts.length ? `<section class="d-facts">${facts.map(([k, v, ic]) => `<div class="fact">${icon(ic)}<div><span>${k}</span><b>${esc(v)}</b></div></div>`).join("")}</section>` : ""}
+      ${o.description ? `<section class="d-card"><h3>${icon("info")}Description</h3><div class="d-text">${linkify(highlight(o.description, state.q))}</div></section>` : ""}
+      <footer class="d-foot">${map}${o.url && via ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">Annonce sur ${esc(via)}${icon("arrow-up-right")}</a>` : ""}</footer>
+    </div>`;
+  }
+
+  const detailEmptyHtml = () => `<div class="d-empty">
+      <div class="d-empty-art" aria-hidden="true"><span></span><span></span><span></span></div>
+      ${state.view.length
+        ? `<b>Sélectionne une offre</b><p>Son détail, le contact du recruteur et le lien pour postuler s'affichent ici.</p>`
+        : `<b>Rien à afficher ici</b><p>Dès qu'une recherche trouve des offres, leur détail et le contact du recruteur s'affichent ici.</p>`}
+      <p class="kbd-hint"><kbd>J</kbd> <kbd>K</kbd> pour passer d'une offre à l'autre · <kbd>/</kbd> pour chercher</p>
+    </div>`;
+  const showDetailEmpty = () => { $("#detail-body").innerHTML = detailEmptyHtml(); };
+
+  function select(id, { scroll = false } = {}) {
+    const o = findOffer(id);
+    if (!o) return;
+    state.selectedId = id;
+    $$("#results .card.selected").forEach((c) => c.classList.remove("selected"));
+    const card = $(`#results .card[data-id="${CSS.escape(id)}"]`);
+    if (card) {
+      card.classList.add("selected");
+      if (scroll) card.scrollIntoView({ block: "nearest", behavior: reduceMotion.matches ? "auto" : "smooth" });
+    }
+    const body = $("#detail-body");
+    body.innerHTML = detailHtml(o);
+    body.scrollTop = 0;
+    if (!wide.matches) openSheet();
+  }
+  function refreshDetail() {
+    if (!state.selectedId) return;
+    const o = findOffer(state.selectedId);
+    if (!o) return;
+    const body = $("#detail-body"), top = body.scrollTop;
+    body.innerHTML = detailHtml(o);
+    body.querySelector(".d-wrap")?.style.setProperty("animation", "none");
+    body.scrollTop = top;
+  }
+
+  // feuille coulissante (ecrans etroits)
+  let lastFocus = null;
+  function openSheet() {
+    const d = $("#detail");
+    if (d.classList.contains("open")) return;
+    lastFocus = document.activeElement;
+    d.classList.add("open");
+    const b = $("#sheet-backdrop");
+    b.hidden = false;
+    requestAnimationFrame(() => b.classList.add("show"));
+    document.body.classList.add("sheet-open");
+    history.pushState({ sheet: true }, "", location.href);   // le bouton "retour" ferme la feuille
+    $(".d-close").focus({ preventScroll: true });
+  }
+  function closeSheet({ silent = false } = {}) {
+    const d = $("#detail");
+    if (!d.classList.contains("open")) return;
+    d.classList.remove("open");
+    const b = $("#sheet-backdrop");
+    b.classList.remove("show");
+    setTimeout(() => { if (!b.classList.contains("show")) b.hidden = true; }, 350);
+    document.body.classList.remove("sheet-open");
+    if (!silent && history.state?.sheet) { ignorePop = true; history.back(); }
+    if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
+  }
+  $("#sheet-backdrop").addEventListener("click", () => closeSheet());
+  $("#detail").addEventListener("click", (e) => {
+    if (e.target.closest("[data-close]")) return closeSheet();
+    const fav = e.target.closest("[data-fav]");
+    if (fav) toggleFav(fav.dataset.favId);
+  });
+  wide.addEventListener("change", () => {
+    if (!wide.matches) return;
+    closeSheet({ silent: true });
+    if (isResults() && !state.selectedId && state.view.length) select(state.view[0].id);
+  });
+
+  // copier un numero / une adresse
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast("Copié dans le presse-papiers", "copy"); }
+    catch { toast(b.dataset.copy, "copy"); }
+  });
+
+  /* ================================================================ clavier */
+  function moveSelection(delta) {
+    const list = state.view || [];
+    if (!list.length) return;
+    let i = list.findIndex((o) => o.id === state.selectedId);
+    i = i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + delta));
+    select(list[i].id, { scroll: true });
+    $(`#results .card[data-id="${CSS.escape(list[i].id)}"] .card-hit`)?.focus({ preventScroll: true });
+  }
+  document.addEventListener("keydown", (e) => {
+    const t = e.target, tag = (t.tagName || "").toLowerCase();
+    const typing = tag === "input" || tag === "textarea" || tag === "select" || t.isContentEditable;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "/" && !typing) { e.preventDefault(); $("#q").focus(); $("#q").select(); return; }
+    if (e.key === "Escape") {
+      if ($("#detail").classList.contains("open")) closeSheet();
+      else if (typing) t.blur();
+      return;
+    }
+    if (typing || !isResults() || $("#sources-dialog").open) return;
+    const onCard = t.classList?.contains("card-hit");
+    if (e.key === "j" || (onCard && e.key === "ArrowDown")) { e.preventDefault(); moveSelection(1); }
+    else if (e.key === "k" || (onCard && e.key === "ArrowUp")) { e.preventDefault(); moveSelection(-1); }
+  });
+
+  /* ================================================================ sources */
+  const dlg = $("#sources-dialog");
+  function sourceSummary() {
+    const st = state.status;
+    if (!st) return null;
+    const byLabel = new Map();
+    for (const s of [...st.sources.fr, ...st.sources.intl, ...(st.sources.game || [])]) {
+      const prev = byLabel.get(s.label);
+      byLabel.set(s.label, prev ? { ...prev, live: prev.live || s.live } : { ...s });
+    }
+    const all = [...byLabel.values()];
+    return { live: all.filter((s) => s.live), off: all.filter((s) => !s.live) };
+  }
+  function renderHomeStatus() {
+    const el = $("#home-status"), dot = $("#sources-dot");
+    const sum = sourceSummary();
+    if (!sum) {
+      dot.className = "dot err";
+      el.innerHTML = `<span class="dot err"></span><span>Serveur injoignable : lance <code>lancer.bat</code>, puis recharge la page.</span>`;
+      return;
+    }
+    const n = sum.live.length;
+    dot.className = `dot ${n ? "live" : "err"}`;
+    el.innerHTML = `<span class="dot ${n ? "live" : "err"}"></span><span><b>${n} source${n > 1 ? "s" : ""} active${n > 1 ? "s" : ""}</b> : ${sum.live.map((s) => (s.id === "studios" ? "studios de jeu vidéo" : esc(s.label))).join(", ") || "aucune"}</span>` +
+      (sum.off.length ? `<button type="button" class="link-btn" data-open-sources>+ ${sum.off.length} à activer gratuitement</button>` : "");
+  }
+  function renderSourcesDialog() {
+    const st = state.status, box = $("#sources-list");
+    if (!st) { box.innerHTML = `<p class="d-note">Le serveur ne répond pas. Lance <code>lancer.bat</code>, puis recharge la page.</p>`; return; }
+    const row = (s) => {
+      const right = s.live
+        ? `<span class="src-state">${icon("check")}Active</span>`
+        : s.signup ? `<a class="btn btn-sm" href="${esc(s.signup)}" target="_blank" rel="noopener">Créer une clé${icon("arrow-up-right")}</a>` : "";
+      const sub = s.note ? esc(s.note)
+        : s.live ? (s.needs ? "Clé configurée" : "Sans clé, toujours active") : `À ajouter dans .env : <code>${esc(s.needs)}</code>`;
+      return `<li><span class="dot${s.live ? " live" : ""}"></span><div><b>${s.id === "studios" ? "Studios de jeu vidéo" : esc(s.label)}</b><small>${sub}</small></div>${right}</li>`;
+    };
+    box.innerHTML = [["France", st.sources.fr], ["International", st.sources.intl], ["Jeu vidéo", st.sources.game || []]]
+      .filter(([, rows]) => rows.length)
+      .map(([title, rows]) => `<div class="src-group"><h3>${title}</h3><ul class="src-list">${rows.map(row).join("")}</ul></div>`).join("");
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-open-sources]")) return;
+    renderSourcesDialog();
+    dlg.showModal();
+  });
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+
+  function renderCountdown() {
+    const days = Math.ceil((new Date(2027, 10, 1) - new Date()) / 86400000);
+    if (days > 0) { $("#countdown").textContent = `J-${fmtInt(days)}`; $("#eyebrow-cd").hidden = false; }
+  }
+
+  /* ================================================================ demarrage */
+  async function init() {
+    saveFavs();
+    syncThemeMeta();
+    renderCountdown();
+    try {
+      const st = await (await fetch("/api/status")).json();
+      state.status = st;
+      state.domains = st.domains || {};
+      state.countries = st.countries || {};
+      state.coverage = st.coverage || {};
+      state.zones = st.zones || {};
+    } catch { state.status = null; }
+    if (!Object.keys(state.domains).length) {
+      state.domains = Object.fromEntries(Object.entries(DOMAIN_META).map(([k, m]) => [k, m.label]));
+    }
+    renderCountries();
+    renderZones();
+    renderHomeStatus();
+    setScope("fr");
+    if (readUrl()) runSearch({ push: false, animate: false });
+    else if (wide.matches) $("#q").focus({ preventScroll: true });
+  }
+  init();
+})();

@@ -1,0 +1,7 @@
+# Cles API : ne jamais les publier
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.pyc
