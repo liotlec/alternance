@@ -58,13 +58,13 @@
     { q: "ia", icon: "sparkle", hue: 176, short: "IA" },
     { q: "data", icon: "target", hue: 52, short: "Data" },
   ];
-  const NO_CONTACT = new Set(["studios", "afjv"]);   // sources qui ne publient ni telephone ni mail
+  const NO_CONTACT = new Set(["studios", "companies", "afjv"]);   // sources qui ne publient ni telephone ni mail
   const FRENCH_SPEAKING = ["be", "ch", "ca"];
 
   const state = {
     q: "", loc: null, distance: 30, domain: "", contrat: "apprentissage",
-    contactOnly: false, favOnly: false,
-    page: 0, offers: [], total: 0, hasMore: false, elapsed: 0,
+    contactOnly: false, favOnly: false, published: false,   // published : sans les entreprises a contacter
+    page: 0, offers: [], total: 0, spont: 0, partial: false, hasMore: false, elapsed: 0,
     scope: "fr", country: "de", city: "", cityFor: "", kind: "stage",
     zone: "fr", zones: {}, gkind: "stage", gkinds: {},   // espace jeu video (gkinds : nombre d'offres par type)
     lastSources: [], missing: [], hiddenSources: new Set(), sort: "date",
@@ -356,7 +356,10 @@
       $(".n", b).textContent = n == null ? "" : fmtInt(n);
     });
   };
-  const syncToggles = () => $("#contact-only").setAttribute("aria-pressed", String(state.contactOnly));
+  const syncToggles = () => {
+    $("#contact-only").setAttribute("aria-pressed", String(state.contactOnly));
+    $("#published-only").setAttribute("aria-pressed", String(state.published));
+  };
   // les studios ne publient pas de contact direct : ce filtre n'existe pas dans l'espace jeu video
   const contactFilter = () => state.contactOnly && (state.favOnly || !isGame());
   $$("[data-contrat]").forEach((b) => b.addEventListener("click", () => {
@@ -380,6 +383,7 @@
   });
   $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; renderResults(); });
   $("#contact-only").addEventListener("click", () => { state.contactOnly = !state.contactOnly; syncToggles(); renderResults(); });
+  $("#published-only").addEventListener("click", () => { state.published = !state.published; syncToggles(); runSearch(); });
   $("#source-chips").addEventListener("click", (e) => {
     const b = e.target.closest("[data-source]");
     if (!b) return;
@@ -551,7 +555,7 @@
     } else {
       params.set("domain", state.domain);
       if (state.scope === "intl") { params.set("scope", "intl"); params.set("country", state.country); params.set("kind", state.kind); }
-      else params.set("contrat", state.contrat);
+      else { params.set("contrat", state.contrat); if (state.published) params.set("spont", "0"); }
     }
     if (!inFrance()) {
       params.set("city", state.city);
@@ -585,7 +589,10 @@
       state.missing = data.missing || [];
       state.gkinds = data.kinds || {};
       syncKind();
-      state.total = data.total || 0;
+      // les entreprises a contacter ne sont pas des offres publiees : comptees a part
+      state.spont = data.spont && state.scope === "fr" ? data.spont : 0;
+      state.total = (data.total || 0) - state.spont;
+      state.partial = !!data.loading && state.scope === "fr";
       state.hasMore = !!data.hasMore;
       state.elapsed = data.elapsed || 0;
       state.error = "";
@@ -601,7 +608,7 @@
         toast("Impossible de charger plus d'offres", "info");
       } else {
         state.error = msg;
-        state.offers = []; state.total = 0; state.hasMore = false;
+        state.offers = []; state.total = 0; state.spont = 0; state.partial = false; state.hasMore = false;
         renderResults();
       }
     } finally {
@@ -622,8 +629,9 @@
     } else if (isGame()) {
       if (state.zone !== "fr") p.set("zone", state.zone);
       if (state.gkind !== "stage") p.set("type", GKIND_URL[state.gkind]);
-    } else if (state.contrat !== "apprentissage") {
-      p.set("contrat", state.contrat);
+    } else {
+      if (state.contrat !== "apprentissage") p.set("contrat", state.contrat);
+      if (state.published) p.set("offres", "publiees");
     }
     if (!inFrance()) {
       if (state.city) p.set("ville", state.city);
@@ -667,7 +675,9 @@
     }
     state.domain = p.get("domaine") || "";
     if (state.domain === "game" || !(state.domain in state.domains)) state.domain = "";   // jeu video, ou ancien domaine (ex. support)
-    state.contrat = ["pro", "tous"].includes(p.get("contrat")) ? p.get("contrat") : "apprentissage";
+    state.contrat = ["pro", "tous", "stage"].includes(p.get("contrat")) ? p.get("contrat") : "apprentissage";
+    state.published = p.get("offres") === "publiees";
+    syncToggles();
     state.distance = parseDist(p.get("rayon"));
     $("#distance").value = String(state.distance);
     state.sort = state.distance === "all" && state.loc ? "distance" : "date";
@@ -700,8 +710,12 @@
     let list = state.favOnly ? [...favs.values()] : state.offers.filter((o) => !state.hiddenSources.has(o.source));
     if (contactFilter()) list = list.filter(hasContact);
     if (!inFrance() || state.favOnly) return list;
-    if (state.sort === "distance") return [...list].sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9));
-    return [...list].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    const order = state.sort === "distance"
+      ? (a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9)
+      : (a, b) => (b.date || "").localeCompare(a.date || "");
+    // les offres publiees passent avant les entreprises a contacter
+    const last = (o) => (state.scope === "fr" && isSpont(o) ? 1 : 0);
+    return [...list].sort((a, b) => last(a) - last(b) || order(a, b));
   }
 
   function countUp(el, to, animate) {
@@ -727,6 +741,8 @@
     countUp(countEl, state.total, animate);
     $("#count-label").textContent = state.total > 1 ? "offres" : "offre";
     const parts = [contextLabel()];
+    if (state.spont) parts.unshift(`+ ${fmtInt(state.spont)} entreprise${state.spont > 1 ? "s" : ""} à contacter`);
+    if (state.partial) parts.push("chargement en cours, relance dans une minute pour tout voir");
     if (state.lastSources.length) parts.push(`${Math.max(state.elapsed || 0, 0.01).toFixed(2).replace(".", ",")} s`);
     if (contactFilter() || state.hiddenSources.size) {
       parts.push(`${list.length} affichée${list.length > 1 ? "s" : ""} sur ${state.offers.length} chargée${state.offers.length > 1 ? "s" : ""}`);
@@ -797,7 +813,9 @@
     if (state.domain && !isGame()) acts.push(["all-domains", "Tous les métiers 42", "grid"]);
     if (state.scope === "fr") {
       text = "Les offres d'alternance tech sont surtout publiées entre mars et juillet. En attendant, élargis ta recherche :";
-      if (state.contrat !== "tous") acts.push(["contract-all", "Apprentissage + contrat pro", "briefcase"]);
+      if (state.contrat !== "stage") acts.push(["contract-stage", "Avec les stages", "plus"]);
+      if (state.contrat !== "tous" && state.contrat !== "stage") acts.push(["contract-all", "Apprentissage + contrat pro", "briefcase"]);
+      if (state.published) acts.push(["published-off", "Voir les entreprises à contacter", "send"]);
     }
     if (inFrance() && state.loc && state.distance !== "all") {
       if (state.distance < 100) acts.push(["radius-100", "Rayon 100 km", "locate"]);
@@ -888,6 +906,8 @@
       case "clear-q": $("#q").value = ""; runSearch(); break;
       case "all-domains": state.domain = ""; runSearch(); break;
       case "contract-all": state.contrat = "tous"; syncContrat(); runSearch(); break;
+      case "contract-stage": state.contrat = "stage"; syncContrat(); runSearch(); break;
+      case "published-off": state.published = false; syncToggles(); runSearch(); break;
       case "radius-100": state.distance = 100; $("#distance").value = "100"; runSearch(); break;
       case "radius-all":
         state.distance = "all"; $("#distance").value = "all";
@@ -949,15 +969,16 @@
       c.phone ? `<div class="c-row"><span class="c-ic">${icon("phone")}</span><a class="c-val" href="tel:${esc(tel)}">${esc(c.phone)}</a><button type="button" class="mini-btn" data-copy="${esc(c.phone)}" title="Copier le numéro" aria-label="Copier le numéro">${icon("copy")}</button></div>` : "",
       c.email ? `<div class="c-row"><span class="c-ic">${icon("mail")}</span><a class="c-val" href="${esc(mailtoHref(o))}">${esc(c.email)}</a><button type="button" class="mini-btn" data-copy="${esc(c.email)}" title="Copier l'adresse" aria-label="Copier l'adresse">${icon("copy")}</button></div>` : "",
     ].join("");
-    const studio = o.source === "studios", afjv = o.source === "afjv";
+    const studio = o.source === "studios", afjv = o.source === "afjv", firm = o.source === "companies";
     const note = byCompany(o)
       ? "Cette entreprise recrute régulièrement des alternants, sans offre publiée en ce moment. Envoie-lui une candidature spontanée avec le bouton ci-dessus."
       : spont ? "Ce studio accepte les candidatures spontanées : postule avec le bouton ci-dessus, en précisant que tu cherches une alternance à partir de novembre 2027."
         : studio ? "Ce studio reçoit les candidatures sur son site : postule avec le bouton ci-dessus."
+          : firm ? "Cette entreprise reçoit les candidatures sur son site : postule avec le bouton ci-dessus." + (fold(o.contract) === "stage" ? " C'est un stage : demande si le poste peut se faire en alternance." : "")
           : afjv ? "Les missions et la façon de postuler sont dans l'annonce complète, sur le site de l'AFJV."
             : "Pas de téléphone ni de mail publié pour cette offre : postule via l'annonce d'origine.";
     const contact = hasContact(o) ? rows : `<p class="d-note">${note}</p>`;
-    const via = studio ? "le site du studio" : o.sourceLabel;
+    const via = studio ? "le site du studio" : firm ? "le site de l'entreprise" : o.sourceLabel;
     const map = o.lat && o.lon
       ? `<a href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(o.lat)}&mlon=${encodeURIComponent(o.lon)}#map=14/${encodeURIComponent(o.lat)}/${encodeURIComponent(o.lon)}" target="_blank" rel="noopener">${icon("map")}Voir sur la carte</a>`
       : "<span></span>";
@@ -1116,7 +1137,7 @@
     }
     const n = sum.live.length;
     dot.className = `dot ${n ? "live" : "err"}`;
-    el.innerHTML = `<span class="dot ${n ? "live" : "err"}"></span><span><b>${n} source${n > 1 ? "s" : ""} active${n > 1 ? "s" : ""}</b> : ${sum.live.map((s) => (s.id === "studios" ? "studios de jeu vidéo" : esc(s.label))).join(", ") || "aucune"}</span>` +
+    el.innerHTML = `<span class="dot ${n ? "live" : "err"}"></span><span><b>${n} source${n > 1 ? "s" : ""} active${n > 1 ? "s" : ""}</b> : ${sum.live.map((s) => (s.id === "studios" ? "studios de jeu vidéo" : s.id === "companies" ? "pages carrières d'entreprises" : esc(s.label))).join(", ") || "aucune"}</span>` +
       (sum.off.length ? `<button type="button" class="link-btn" data-open-sources>+ ${sum.off.length} à activer gratuitement</button>` : "");
   }
   function renderSourcesDialog() {

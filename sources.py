@@ -8,7 +8,8 @@ Chaque source sait :
 
 p (parametres de recherche) contient :
   scope ("fr" | "intl" | "game"), q, domain, page,
-  France : commune, ville, lat, lon, distance, contrat ("apprentissage" | "pro" | "tous")
+  France : commune, ville, lat, lon, distance, contrat ("apprentissage" | "pro" | "tous"),
+           stages (ajoute les stages), spont (ajoute les entreprises a contacter)
   International : country, city, kind ("stage" | "all")
   Jeu video : zone ("fr" | "world" | code pays), kind ("alt" | "stage" | "all"), et selon la zone
               le lieu en France (commune, lat, lon, distance) ou city (ville a l'etranger)
@@ -163,6 +164,19 @@ def http_text(url, *, ttl=3600, name="Flux"):
     return text
 
 
+def city_of(location):
+    """Ville d'une adresse, pour comparer deux offres ('la Défense 92800 Puteaux', 'Puteaux · hybride' -> 'puteaux')."""
+    t = re.split(r"[(,·]", fold(location))[0]
+    m = re.search(r"\b\d{5}\s+(.+)", t)
+    return re.sub(r"\b(\d+(er|e|eme)?|cedex|arrondissement)\b", "", m.group(1) if m else t).strip()
+
+
+def same_ad(o):
+    """Cle d'une annonce au titre precis, publiee par plusieurs filiales ou sur plusieurs sites (None si titre trop court)."""
+    t = re.sub(r"\(?\b[hfmwx]\s*/\s*[hfmwx](\s*/\s*\w+)?\b\)?|[^a-z0-9]+", " ", fold(o["title"])).strip()
+    return f"{t[:70]}|{city_of(o['location'])}" if len(t) > 30 else None
+
+
 def within(o, p):
     """Filtre local par distance, pour les rayons que l'API ne sait pas gerer.
     p["distance"] = None -> toute la France. Une offre sans coordonnees est gardee."""
@@ -255,7 +269,7 @@ NOT_42 = _rx(
     r"securite (incendie|au travail|privee|des biens|des personnes)", r"\bq?hse\b", r"back.?office", r"front.?office",
     r"comptab", r"teleprospect", r"marketing", r"vertrieb", r"\bsales\b", r"account manager", r"recrut", r"recruit",
     r"ressources humaines", r"\brh\b", r"charge\S* de communication", r"growth", r"e-commerce", r"webmaster",
-    r"dessinat", r"\bbim\b", r"projeteu", r"scrum master", r"product manager", r"chef de produit")
+    r"reparat", r"3d industriel", r"dessinat", r"\bbim\b", r"projeteu", r"scrum master", r"product manager", r"chef de produit")
 
 
 # Dans le jeu video, un titre peut contenir un mot technique sans etre un poste de dev :
@@ -349,6 +363,9 @@ STAGE_WORDS = ["intern", "praktik", "werkstudent", "working student", "ausbildun
 
 
 # =========================================================================== sources
+
+_LBA_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="lba")
+
 
 def game_in_france(p):
     return p["scope"] == "game" and p.get("zone") == "fr"
@@ -517,72 +534,152 @@ class LaBonneAlternance(Source):
             return coords[1], coords[0]          # GeoJSON : [lon, lat]
         return g.get("latitude") or g.get("lat"), g.get("longitude") or g.get("lon")
 
+    # L'API plafonne a 150 entreprises par requete, tous secteurs melanges. En demandant un metier precis
+    # (developpeur, systemes et reseaux...), presque toutes sont du numerique : on en trouve bien plus.
+    DEV_ROMES = ("M1805", "M1806", "M1810")
+    # Offres tech rangees ailleurs que dans la famille M18 (R&D, etudes et data, support, formation)
+    OTHER_ROMES = ",".join(f"{f}{i:02d}" for f in ("H12", "M14", "I14", "K21") for i in range(1, 25))
+    # Points de depart de la recherche nationale, chargee en arriere-plan une fois toutes les 12 h
+    HUBS = [(48.8566, 2.3522), (48.8924, 2.2360), (48.9362, 2.3574), (48.8397, 2.2399), (48.8638, 2.4485),
+            (48.7309, 2.2713), (48.8014, 2.1301), (45.7640, 4.8357), (43.6045, 1.4440), (47.2184, -1.5536),
+            (50.6292, 3.0573), (44.8378, -0.5792), (43.6108, 3.8767), (48.1173, -1.6778), (43.2965, 5.3698),
+            (43.6163, 7.0552), (45.1885, 5.7245), (48.5734, 7.7521), (49.4432, 1.0999), (47.9030, 1.9093),
+            (47.3220, 5.0415), (45.7772, 3.0870), (48.6921, 6.1844), (48.3904, -4.4861)]
+    POOL_TTL = 12 * 3600
+
+    def __init__(self):
+        self._pool, self._pool_at = {}, 0.0      # entreprises de toute la France : cle -> fiche
+        self._pool_job, self._lock = None, threading.Lock()
+
+    def query(self, ttl=900, **params):
+        return http_json(f"{self.URL}?{urllib.parse.urlencode(params)}", ttl=ttl, name="La bonne alternance",
+                         headers={"Authorization": f"Bearer {env('LBA_API_KEY')}"})[2] or {}
+
+    def try_query(self, **params):
+        """Recherche complementaire : si elle echoue, les autres resultats suffisent."""
+        try:
+            return self.query(**params)
+        except Exception:
+            return {}
+
+    def _fill_pool(self):
+        found = {}
+        for lat, lon in self.HUBS:
+            for rome in self.DEV_ROMES[:2]:
+                t0 = time.time()
+                for r in self.try_query(ttl=0, romes=rome, latitude=lat, longitude=lon, radius=100).get("recruiters") or []:
+                    found[self.recruiter_key(r)] = r
+                self._pool = {**self._pool, **found}          # utilisable au fur et a mesure
+                time.sleep(max(0.0, 1.8 - (time.time() - t0)))   # quota : 60 requetes par minute
+        if found:                       # hors connexion : on garde l'ancienne liste et on reessaie plus tard
+            self._pool = found
+        self._pool_at = time.time() if found else time.time() - self.POOL_TTL + 300
+
+    def warm(self):
+        if not self.enabled():
+            return
+        with self._lock:
+            if time.time() - self._pool_at > self.POOL_TTL and not (self._pool_job and self._pool_job.is_alive()):
+                self._pool_job = threading.Thread(target=self._fill_pool, daemon=True, name="lba-entreprises")
+                self._pool_job.start()
+
+    @staticmethod
+    def recruiter_key(r):
+        """Une entreprise a souvent plusieurs etablissements : un seul par ville."""
+        wp = r.get("workplace") or {}
+        m = re.search(r"\b(\d{5})\b", (wp.get("location") or {}).get("address") or "")
+        return fold(wp.get("brand") or wp.get("name") or wp.get("legal_name")).strip() + "|" + (m.group(1)[:2] if m else "")
+
+    def job_offer(self, j, p):
+        wp, ct, of = j.get("workplace") or {}, j.get("contract") or {}, j.get("offer") or {}
+        types = [str(t) for t in (ct.get("type") or [])]
+        ftypes = fold(" ".join(types))
+        if p["contrat"] == "pro" and "profession" not in ftypes:
+            return None
+        if p["contrat"] == "apprentissage" and types and "apprenti" not in ftypes:
+            return None
+        lat, lon = self.point(wp.get("location"))
+        desc = strip_html(of.get("description"))
+        apply = j.get("apply") or {}
+        contact = contact_from_text(desc)
+        naf = (wp.get("domain") or {}).get("naf")
+        return offer(
+            id=f"lba-{(j.get('identifier') or {}).get('id') or (j.get('identifier') or {}).get('partner_job_id')}",
+            title=strip_html(of.get("title")), company=wp.get("brand") or wp.get("name") or wp.get("legal_name"),
+            companyUrl=wp.get("website"), location=(wp.get("location") or {}).get("address"),
+            lat=lat, lon=lon, distance=haversine(p["lat"], p["lon"], lat, lon),
+            date=(of.get("publication") or {}).get("creation"),
+            contract=" / ".join(types) or "Alternance",
+            duration=f"{ct['duration']} mois" if ct.get("duration") else "",
+            sector=naf.get("label") if isinstance(naf, dict) else "",
+            description=desc, url=apply.get("url") or "",
+            contact=dict(contact, phone=apply.get("phone") or contact["phone"], applyUrl=apply.get("url") or ""))
+
+    def recruiter_offer(self, r, p):
+        """Entreprise du numerique qui recrute souvent des alternants : candidature spontanee."""
+        wp = r.get("workplace") or {}
+        naf = (wp.get("domain") or {}).get("naf")
+        naf_label = naf.get("label") if isinstance(naf, dict) else ""
+        fnaf = fold(naf_label)
+        if p["domain"] == "game":
+            naf_ok = "jeux" in fnaf                                # editeurs de jeux video uniquement
+        else:                                                      # secteur du numerique, sauf boutiques et reparation
+            naf_ok = (not naf_label or is_42(naf_label) or IT_SECTORS.search(fnaf)) \
+                and not re.search(r"commerce|magasin|reparation", fnaf)
+        if not naf_ok:
+            return None
+        lat, lon = self.point(wp.get("location"))
+        name = wp.get("brand") or wp.get("name") or wp.get("legal_name") or "Entreprise"
+        apply = r.get("apply") or {}
+        return offer(
+            id=f"lba-r-{(r.get('identifier') or {}).get('id')}",
+            title=f"Candidature spontanée – {name}", company=name, companyUrl=wp.get("website"),
+            location=(wp.get("location") or {}).get("address"), lat=lat, lon=lon,
+            distance=haversine(p["lat"], p["lon"], lat, lon),
+            contract="Candidature spontanée", sector=naf_label,
+            description=(wp.get("description") or "") or
+                        f"Cette entreprise ({naf_label or 'secteur non précisé'}, {wp.get('size') or 'taille non précisée'} salariés) "
+                        f"recrute régulièrement des alternants. Envoie-lui une candidature spontanée.",
+            url=apply.get("url") or "",
+            contact={"name": "", "phone": apply.get("phone") or "", "email": "", "applyUrl": apply.get("url") or ""})
+
     def search(self, p):
-        params = {}
+        self.warm()
+        where = {}
         # l'API accepte 200 km max : au-dela (ou toute la France) -> recherche nationale + filtre local
         if p["lat"] and p["lon"] and p["distance"] is not None and p["distance"] <= 200:
-            params.update(latitude=p["lat"], longitude=p["lon"], radius=p["distance"])
-        params["romes"] = LBA_IT_ROMES   # toujours : on ne veut que les metiers de l'informatique (42)
-        url = f"{self.URL}?{urllib.parse.urlencode(params)}"
-        _, _, data = http_json(url, headers={"Authorization": f"Bearer {env('LBA_API_KEY')}"},
-                               ttl=600, name="La bonne alternance")
-        data = data or {}
-        items = []
-        for j in data.get("jobs") or []:
-            wp, ct, of = j.get("workplace") or {}, j.get("contract") or {}, j.get("offer") or {}
-            types = [str(t) for t in (ct.get("type") or [])]
-            ftypes = fold(" ".join(types))
-            if p["contrat"] == "pro" and "profession" not in ftypes:
-                continue
-            if p["contrat"] == "apprentissage" and types and "apprenti" not in ftypes:
-                continue
-            lat, lon = self.point(wp.get("location"))
-            desc = strip_html(of.get("description"))
-            apply_url = (j.get("apply") or {}).get("url") or ""
-            o = offer(
-                id=f"lba-{(j.get('identifier') or {}).get('id') or (j.get('identifier') or {}).get('partner_job_id')}",
-                title=strip_html(of.get("title")), company=wp.get("brand") or wp.get("name") or wp.get("legal_name"),
-                companyUrl=wp.get("website"), location=(wp.get("location") or {}).get("address"),
-                lat=lat, lon=lon, distance=haversine(p["lat"], p["lon"], lat, lon),
-                date=(of.get("publication") or {}).get("creation"),
-                contract=" / ".join(types) or "Alternance",
-                duration=f"{ct['duration']} mois" if ct.get("duration") else "",
-                sector=((wp.get("domain") or {}).get("naf") or {}).get("label") if isinstance((wp.get("domain") or {}).get("naf"), dict) else "",
-                description=desc, url=apply_url,
-                contact=dict(contact_from_text(desc), applyUrl=apply_url))
-            # l'API a garde l'informatique (M18xx) ; le titre decide si c'est un metier 42 (et lequel)
-            if within(o, p) and keep(o["title"], desc, p):
-                items.append(o)
-        # Entreprises qui recrutent souvent des alternants : candidature spontanee
-        if p["contrat"] != "pro":
-            for r in data.get("recruiters") or []:
-                wp = r.get("workplace") or {}
-                lat, lon = self.point(wp.get("location"))
-                name = wp.get("brand") or wp.get("name") or wp.get("legal_name") or "Entreprise"
-                naf = (wp.get("domain") or {}).get("naf")
-                naf_label = naf.get("label") if isinstance(naf, dict) else ""
-                apply_url = (r.get("apply") or {}).get("url") or ""
-                o = offer(
-                    id=f"lba-r-{(r.get('identifier') or {}).get('id')}",
-                    title=f"Candidature spontanée – {name}", company=name, companyUrl=wp.get("website"),
-                    location=(wp.get("location") or {}).get("address"), lat=lat, lon=lon,
-                    distance=haversine(p["lat"], p["lon"], lat, lon),
-                    contract="Candidature spontanée", sector=naf_label,
-                    description=(wp.get("description") or "") or
-                                f"Cette entreprise ({naf_label or 'secteur non précisé'}, {wp.get('size') or 'taille non précisée'}) "
-                                f"recrute régulièrement des alternants. Envoie-lui une candidature spontanée.",
-                    url=apply_url, contact={"name": "", "phone": "", "email": "", "applyUrl": apply_url})
-                # metier 42 : l'API a filtre par codes ROME informatique ; on verifie en plus le secteur (NAF)
-                if p["domain"] == "game":
-                    naf_ok = "jeux" in fold(naf_label)                        # editeurs de jeux video uniquement
-                else:
-                    naf_ok = (not naf_label or is_42(naf_label) or IT_SECTORS.search(fold(naf_label))) \
-                        and not re.search(r"commerce|magasin", fold(naf_label))   # pas les boutiques (vente)
-                if within(o, p) and naf_ok and has_words(o["title"] + " " + naf_label + " " + o["description"], p):
-                    items.append(o)
-        if p["lat"] and "latitude" not in params:   # recherche nationale : les plus proches d'abord
-            items.sort(key=lambda o: o["distance"] if o["distance"] is not None else 1e9)
-        return page_slice(items, p["page"])
+            where = {"latitude": p["lat"], "longitude": p["lon"], "radius": p["distance"]}
+        spont = p.get("spont", True) and p["contrat"] != "pro"
+        extra = [dict(where, romes=self.OTHER_ROMES)] + [dict(where, romes=r) for r in self.DEV_ROMES if spont and where]
+        jobs = [_LBA_POOL.submit(self.try_query, **x) for x in extra]
+        # LBA_IT_ROMES : on ne veut que les metiers de l'informatique (42)
+        found = [self.query(romes=LBA_IT_ROMES, **where)] + [f.result() for f in jobs]
+        offers, seen = [], set()
+        for j in (j for d in found for j in d.get("jobs") or []):
+            o = self.job_offer(j, p)
+            # le titre decide si c'est un metier 42 (et lequel)
+            if o and not {o["id"], same_ad(o)} & seen and within(o, p) and keep(o["title"], o["description"], p):
+                seen |= {o["id"], same_ad(o)} - {None}
+                offers.append(o)
+        companies = []
+        if spont:
+            pool = dict(self._pool)
+            for d in found:
+                pool.update((self.recruiter_key(r), r) for r in d.get("recruiters") or [])
+            for r in pool.values():
+                o = self.recruiter_offer(r, p)
+                if o and within(o, p) and has_words(f"{o['title']} {o['sector']} {o['description']}", p):
+                    companies.append(o)
+        # les offres publiees d'abord, puis les entreprises ; autour d'une ville, les plus proches d'abord
+        by_dist = lambda o: o["distance"] if o["distance"] is not None else 1e9
+        if p["lat"]:
+            companies.sort(key=by_dist)
+        if p["lat"] and not where:
+            offers.sort(key=by_dist)
+        else:
+            offers.sort(key=lambda o: o["date"], reverse=True)
+        return dict(page_slice(offers + companies, p["page"]), spont=len(companies),
+                    loading=spont and bool(self._pool_job and self._pool_job.is_alive()))
 
 
 # --------------------------------------------------------------------------- Adzuna
@@ -964,9 +1061,9 @@ def game_record(*, title, raw="", level="", date="", tech=None, desc="", **kw):
     title = re.sub(r"\s+", " ", str(title or "")).strip()
     r = {"title": title, "raw": raw or "", "level": level or "", "date": iso(date), "desc": desc or "",
          "company": "", "place": "", "codes": set(), "lat": None, "lon": None, "city_fr": "", "dep": "",
-         "dept": "", "remote": False, "hybrid": False, "url": "", "home": "", "detail": None, "via": ""}
+         "dept": "", "extra": "", "remote": False, "hybrid": False, "url": "", "home": "", "detail": None, "via": ""}
     r.update({k: v for k, v in kw.items() if v is not None})
-    t, terms = fold(title), fold(f"{raw} {level}")
+    t, terms = fold(title), fold(f"{raw} {level} {r['extra']}")
     r["spont"] = bool(SPONT_RX.search(t))
     r["alt"] = bool(ALT_RX.search(t) or ALT_RX.search(terms))
     r["stage"] = bool(STAGE_RX.search(t) or STAGE_RX.search(terms))
@@ -1049,35 +1146,49 @@ def game_results(recs, p):
     """Filtre, trie et decoupe les offres de studios, puis les convertit au format commun."""
     fr = p["zone"] == "fr"
     items = [r for r in recs if game_match(r, p)]
-    if fr and p["lat"]:
-        items = [dict(r) for r in items]        # copie : les offres en memoire servent aux autres recherches
-        todo = sorted({(r["city_fr"], r["dep"]) for r in items if not r["lat"] and r["city_fr"]})
-        coords = dict(zip(todo, _GAME_POOL.map(lambda c: geocode_fr(*c), todo)))
-        for r in items:
-            if not r["lat"] and r["city_fr"]:
-                r["lat"], r["lon"] = coords[(r["city_fr"], r["dep"])]
-            r["distance"] = haversine(p["lat"], p["lon"], r["lat"], r["lon"]) if r["lat"] else None
-        items = [r for r in items if within(r, p)]
+    if fr:
+        items = near(items, p)
     kinds = {k: sum(bool(has_kind(r, k)) for r in items) for k in GAME_KINDS}   # nombre d'offres par type
     items = [r for r in items if has_kind(r, p["kind"])]
+    page = board_page(items, p, fr)
+    page["kinds"] = kinds
+    return page
+
+
+def near(items, p):
+    """Offres en France : calcule la distance a la ville choisie et applique le rayon."""
+    if not p["lat"]:
+        return items
+    items = [dict(r) for r in items]        # copie : les offres en memoire servent aux autres recherches
+    todo = sorted({(r["city_fr"], r["dep"]) for r in items if not r["lat"] and r["city_fr"]})
+    coords = dict(zip(todo, _GAME_POOL.map(lambda c: geocode_fr(*c), todo)))
+    for r in items:
+        if not r["lat"] and r["city_fr"]:
+            r["lat"], r["lon"] = coords[(r["city_fr"], r["dep"])]
+        r["distance"] = haversine(p["lat"], p["lon"], r["lat"], r["lon"]) if r["lat"] else None
+    return [r for r in items if within(r, p)]
+
+
+def board_page(items, p, fr, sector="Jeu vidéo"):
+    """Trie et decoupe des offres de pages carrieres, puis les convertit au format commun."""
     if fr and p["lat"] and p["distance"] is None:
         items.sort(key=lambda r: r["distance"] if r["distance"] is not None else 1e9)
     else:
         items.sort(key=lambda r: r["date"], reverse=True)
     page = page_slice(items, p["page"])
     list(_GAME_POOL.map(fill_details, page["offers"]))
-    page.update(offers=[game_offer(r, fr) for r in page["offers"]], kinds=kinds)
+    page["offers"] = [game_offer(r, fr, sector) for r in page["offers"]]
     return page
 
 
-def game_offer(r, fr):
+def game_offer(r, fr, sector="Jeu vidéo"):
     place = " · ".join([r["place"] or "Lieu non précisé"] + (["télétravail"] if r["remote"] else ["hybride"] if r["hybrid"] else []))
     abroad = sorted(r["codes"] - {"fr"}) or ["world"]
     return offer(
         id=r["id"], title=r["title"], company=r["company"], companyUrl=r["home"], location=place,
         lat=r["lat"], lon=r["lon"], distance=r.get("distance"), date=r["date"], contract=game_contract(r),
         experience=LEVELS_FR.get(fold(r["level"]), ""),
-        sector=" · ".join(x for x in ("Jeu vidéo", r["dept"]) if x and fold(x) not in ("other", "autre")),
+        sector=" · ".join(x for x in (sector, r["dept"]) if x and fold(x) not in ("other", "autre")),
         description=r["desc"], url=r["url"], country=None if fr else abroad[0], sourceLabel=r["via"] or r["company"],
         contact={"name": "", "phone": "", "email": "", "applyUrl": r["url"]})
 
@@ -1097,9 +1208,12 @@ STUDIOS = [   # nom, outil de recrutement, identifiant public, recrute (parfois)
     ("Bungie", "gh", "bungie", False)]
 
 
-class GameStudios(Source):
-    id, label, scope = "studios", "Studios", "game"
-    note = "Offres publiées par " + ", ".join(s[0] for s in STUDIOS[:6]) + f"… ({len(STUDIOS)} studios)"
+class CareerPages(Source):
+    """Offres publiees par des entreprises sur leur page carrieres (memes outils de recrutement pour toutes)."""
+    boards = []            # nom, outil, identifiant, ...
+    TTL = 3600
+    SR_COUNTRY = ""        # limite SmartRecruiters a un pays ("fr")
+    loaders = _LOAD_POOL
     BOARDS = {"sr": "https://careers.smartrecruiters.com/{}", "gh": "https://boards.greenhouse.io/{}",
               "lever": "https://jobs.lever.co/{}", "ashby": "https://jobs.ashbyhq.com/{}"}
 
@@ -1109,11 +1223,16 @@ class GameStudios(Source):
         self._errors = {}      # identifiant -> derniere erreur
         self._lock = threading.Lock()
 
+    def keep(self, r):
+        """Offres a garder en memoire."""
+        return True
+
     @staticmethod
-    def smartrecruiters(name, key):
+    def smartrecruiters(name, key, country=""):
         out, offset = [], 0
         while True:
-            d = http_json(f"https://api.smartrecruiters.com/v1/companies/{key}/postings?limit=100&offset={offset}", ttl=0, name=name)[2] or {}
+            d = http_json(f"https://api.smartrecruiters.com/v1/companies/{key}/postings?limit=100&offset={offset}"
+                          + (f"&country={country}" if country else ""), ttl=0, name=name)[2] or {}
             for j in d.get("content") or []:
                 loc = j.get("location") or {}
                 code, city = str(loc.get("country") or "").lower(), loc.get("city") or ""
@@ -1121,7 +1240,8 @@ class GameStudios(Source):
                 out.append(game_record(
                     id=f"sr-{key.lower()}-{j.get('id')}", title=j.get("name"), date=j.get("releasedDate"),
                     raw=fields.get("Contract") or (j.get("typeOfEmployment") or {}).get("label"),
-                    level=(j.get("experienceLevel") or {}).get("label"), dept=(j.get("function") or {}).get("label"),
+                    level=(j.get("experienceLevel") or {}).get("label"), extra=(j.get("typeOfEmployment") or {}).get("label"),
+                    dept=(j.get("function") or {}).get("label"),
                     codes={code} if code else set(), city_fr=city if code == "fr" else "",
                     place=city if code == "fr" else ", ".join(x for x in (city, COUNTRY_FR.get(code, code.upper())) if x),
                     lat=loc.get("latitude"), lon=loc.get("longitude"), remote=bool(loc.get("remote")), hybrid=bool(loc.get("hybrid")),
@@ -1178,10 +1298,10 @@ class GameStudios(Source):
         return out
 
     def _fetch(self, studio):
-        name, ats, key, _ = studio
-        load = {"sr": self.smartrecruiters, "gh": self.greenhouse, "lever": self.lever, "ashby": self.ashby}[ats]
+        name, ats, key = studio[:3]
+        load = {"sr": lambda n, k: self.smartrecruiters(n, k, self.SR_COUNTRY), "gh": self.greenhouse, "lever": self.lever, "ashby": self.ashby}[ats]
         try:
-            recs, ttl = load(name, key), 3600
+            recs, ttl = [r for r in load(name, key) if self.keep(r)], self.TTL
             for r in recs:
                 r["company"], r["home"] = name, self.BOARDS[ats].format(key)
                 r["head"], r["body"] = f"{r['head']} {fold(name)}", f"{r['body']} {fold(name)}"
@@ -1201,11 +1321,11 @@ class GameStudios(Source):
         with self._lock:
             job = self._jobs.get(studio[2])
             if job is None or job.done():
-                job = self._jobs[studio[2]] = _LOAD_POOL.submit(self._fetch, studio)
+                job = self._jobs[studio[2]] = self.loaders.submit(self._fetch, studio)
             return job
 
     def warm(self):
-        for s in STUDIOS:
+        for s in self.boards:
             self._load(s)
 
     def records(self, studio):
@@ -1215,6 +1335,12 @@ class GameStudios(Source):
             return hit[1]
         job = self._load(studio)
         return hit[1] if hit else job.result(timeout=30)
+
+
+class GameStudios(CareerPages):
+    id, label, scope = "studios", "Studios", "game"
+    boards = STUDIOS
+    note = "Offres publiées par " + ", ".join(s[0] for s in STUDIOS[:6]) + f"… ({len(STUDIOS)} studios)"
 
     def search(self, p):
         studios = [s for s in STUDIOS if s[3] or p["zone"] != "fr"]
@@ -1230,6 +1356,69 @@ class GameStudios(Source):
         if not recs and missing + sum(s[2] in self._errors for s in studios) >= len(studios):
             raise ApiError("Pages carrières des studios injoignables. Vérifie ta connexion internet.")
         return game_results(recs, p)
+
+
+# --------------------------------------------------------------------------- pages carrieres des entreprises tech
+
+COMPANIES = [   # nom, outil de recrutement, identifiant public : elles recrutent toutes en France
+    ("Sopra Steria", "sr", "SopraSteria1"), ("Bosch", "sr", "BoschGroup"), ("Alten", "sr", "Alten"), ("Inetum", "sr", "Inetum2"),
+    ("Devoteam", "sr", "Devoteam"), ("Talan", "sr", "Talan"), ("Scalian", "sr", "Scalian"), ("Assystem", "sr", "Assystem"),
+    ("Artelia", "sr", "Artelia"), ("Octo Technology", "sr", "OCTOTechnology"), ("Advens", "sr", "Advens"), ("Meritis", "sr", "Meritis"),
+    ("Nexton", "sr", "Nexton"), ("Septeo", "sr", "Septeo"), ("Forvis Mazars", "sr", "Mazars"), ("Veolia", "sr", "Veolia"),
+    ("Socotec", "sr", "Socotec"), ("Eurofins", "sr", "Eurofins"), ("SGS", "sr", "SGS"), ("Sogetrel", "sr", "Sogetrel"),
+    ("Kiabi", "sr", "Kiabi"), ("Boulanger", "sr", "Boulanger"), ("Accor", "sr", "AccorHotel"), ("Lesaffre", "sr", "Lesaffre"),
+    ("Believe", "sr", "Believe"), ("InPost", "sr", "InPost"), ("Ayming", "sr", "Ayming"), ("Segula Technologies", "sr", "SEGULATechnologies"),
+    ("Datadog", "gh", "datadog"), ("Dataiku", "gh", "dataiku"), ("Algolia", "gh", "algolia"), ("Shift Technology", "gh", "shifttechnology"),
+    ("Artefact", "gh", "artefact"), ("Dashlane", "gh", "dashlane"), ("Valtech", "gh", "valtech"), ("Ivalua", "gh", "ivalua"),
+    ("Celonis", "gh", "celonis"), ("Databricks", "gh", "databricks"), ("Mirakl", "gh", "mirakl"), ("Stripe", "gh", "stripe"),
+    ("GitLab", "gh", "gitlab"), ("Elastic", "gh", "elastic"), ("MongoDB", "gh", "mongodb"), ("SumUp", "gh", "sumup"),
+    ("Theodo", "lever", "theodo"), ("Ippon Technologies", "lever", "ippon"), ("SFEIR", "lever", "sfeir"), ("Pigment", "lever", "pigment"),
+    ("Doctrine", "lever", "doctrine"), ("Brevo", "lever", "brevo"), ("Palantir", "lever", "palantir"), ("Swile", "lever", "swile"),
+    ("Veepee", "lever", "veepee"), ("Malt", "lever", "malt"), ("360Learning", "lever", "360learning"), ("BlaBlaCar", "lever", "blablacar"),
+    ("Agicap", "lever", "agicap"), ("LumApps", "lever", "lumapps"), ("Contentsquare", "lever", "contentsquare"), ("Heetch", "lever", "heetch"),
+    ("Verkor", "lever", "verkor"), ("Gojob", "lever", "gojob"), ("Alma", "ashby", "alma"), ("Alan", "ashby", "alan"),
+    ("Pennylane", "ashby", "pennylane"), ("Qonto", "ashby", "qonto"), ("Back Market", "ashby", "backmarket"), ("Dust", "ashby", "dust"),
+    ("H Company", "ashby", "hcompany"), ("Nabla", "ashby", "nabla"), ("Ledger", "ashby", "ledger"), ("Filigran", "ashby", "filigran"),
+    ("Photoroom", "ashby", "photoroom"), ("Sorare", "ashby", "sorare"), ("Lifen", "ashby", "lifen"), ("Gorgias", "ashby", "gorgias"),
+    ("Finary", "ashby", "finary"), ("Owkin", "ashby", "owkin"), ("Akur8", "ashby", "akur8"), ("Amo", "ashby", "amo"),
+    ("Linkup", "ashby", "linkup"), ("Hexa", "ashby", "hexa"), ("OpenAI", "ashby", "openai"), ("Cohere", "ashby", "cohere"),
+    ("ElevenLabs", "ashby", "elevenlabs")]
+
+
+class TechCompanies(CareerPages):
+    """Alternances (et stages, si demandes) des employeurs tech. Le reste (CDI...) n'est pas garde en memoire."""
+    id, label, scope = "companies", "Entreprises", "fr"
+    boards = COMPANIES
+    note = "Pages carrières de " + ", ".join(s[0] for s in COMPANIES[:6]) + f"… ({len(COMPANIES)} entreprises)"
+    TTL, SR_COUNTRY = 6 * 3600, "fr"
+    WAIT = 6               # secondes : on n'attend pas la fin du premier chargement
+    loaders = ThreadPoolExecutor(max_workers=10, thread_name_prefix="entreprises")
+
+    def covers(self, p):
+        return p["scope"] == "fr"          # les studios de jeu video ont leur propre source
+
+    # certains employeurs cochent "stage" sur des postes confirmes : le titre fait foi
+    CONFIRMED = re.compile(r"\b(senior|lead|confirme\S*|experimente\S*|principal|staff|manager|directeur|directrice|head of)\b")
+
+    def keep(self, r):
+        t = fold(r["title"])
+        if self.CONFIRMED.search(t) and not (ALT_RX.search(t) or STAGE_RX.search(t)):
+            return False
+        r["tech"] = "fr" in r["codes"] and is_42(r["title"]) and (r["alt"] or r["stage"]) and not r["spont"]
+        return r["tech"]
+
+    def search(self, p):
+        end = time.time() + self.WAIT
+        for s in self.boards:
+            if (self._boards.get(s[2]) or (0,))[0] < time.time():
+                self._load(s)
+        while time.time() < end and any(s[2] not in self._boards for s in self.boards):
+            time.sleep(0.1)
+        recs = [r for s in self.boards for r in (self._boards.get(s[2]) or (0, []))[1]]
+        if not recs and len(self._errors) >= len(self.boards) / 2:
+            raise ApiError("Pages carrières injoignables. Vérifie ta connexion internet.")
+        items = [r for r in recs if (r["alt"] or p.get("stages")) and keep(r["title"], r["body"], p)]
+        return dict(board_page(near(items, p), p, True, ""), loading=any(s[2] not in self._boards for s in self.boards))
 
 
 # --------------------------------------------------------------------------- AFJV
@@ -1288,5 +1477,5 @@ class AFJV(Source):
 
 
 # Ordre = priorite pour le dedoublonnage (la 1re source qui a l'offre la garde).
-SOURCES = [FranceTravail(), LaBonneAlternance(), Adzuna("fr"), Jooble("fr"),
+SOURCES = [FranceTravail(), LaBonneAlternance(), TechCompanies(), Adzuna("fr"), Jooble("fr"),
            Adzuna("intl"), Jooble("intl"), Arbeitnow(), Remotive(), GameStudios(), AFJV()]

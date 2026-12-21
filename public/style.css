@@ -901,6 +901,7 @@ body.is-results .footer { max-width: 1480px; margin-top: 10px; }
 
 /* ------------------------------------------------------------------ mobile */
 @media (max-width: 760px) {
+  .seg.fr-only button { padding: 0 9px; }   /* 4 boutons sur la largeur d'un telephone */
   body { font-size: 14.5px; }
   .shell { padding: 14px 16px 0; }
   .brand-name { font-size: 16px; }

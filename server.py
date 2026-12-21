@@ -41,7 +41,7 @@ def load_env():
 
 
 load_env()  # avant l'import des sources, qui lisent les cles
-from sources import COUNTRIES, DOMAINS, GAME_KINDS, GAME_ZONES, SOURCES, fold  # noqa: E402
+from sources import COUNTRIES, DOMAINS, GAME_KINDS, GAME_ZONES, SOURCES, fold, same_ad  # noqa: E402
 
 PORT = int(os.environ.get("PORT", "8000"))
 POOL = ThreadPoolExecutor(max_workers=12)
@@ -51,7 +51,8 @@ POOL = ThreadPoolExecutor(max_workers=12)
 
 def base_params(**kw):
     p = {"scope": "fr", "q": "", "domain": "", "page": 0, "commune": "", "ville": "", "lat": None, "lon": None,
-         "distance": 30, "contrat": "apprentissage", "country": "de", "city": "", "kind": "stage", "zone": "fr"}
+         "distance": 30, "contrat": "apprentissage", "country": "de", "city": "", "kind": "stage", "zone": "fr",
+         "stages": False, "spont": True}
     p.update(kw)
     return p
 
@@ -66,10 +67,15 @@ def missing_sources(p):
             for s in SOURCES if s.could_cover(p) and not (s.covers(p) and s.enabled())]
 
 
+def is_spont(o):
+    return o["contract"] == "Candidature spontanée"
+
+
 def aggregate(p):
     chosen = active_sources(p)
     futures = [(s, POOL.submit(s.search, p)) for s in chosen]
     offers, seen, total, has_more, report = [], set(), 0, False, []
+    spont, loading = 0, False      # entreprises a contacter (comptees a part) ; premier chargement en cours
     kinds = dict.fromkeys(GAME_KINDS, 0) if p["scope"] == "game" else {}   # jeu video : nombre d'offres par type
     for s, fut in futures:  # ordre = priorite de dedoublonnage
         info = {"id": s.id, "label": s.label, "home": s.home}
@@ -82,17 +88,20 @@ def aggregate(p):
         kept = 0
         for o in r["offers"]:
             key = fold(o["title"])[:70] + "|" + fold(o["company"])[:40]
-            if p["scope"] == "game":   # un studio publie souvent le meme poste dans plusieurs villes
+            if p["scope"] == "game" or is_spont(o):   # meme poste, ou meme entreprise, dans plusieurs villes
                 key += "|" + re.split(r"[(,·]", fold(o["location"]))[0].strip()
-            if key in seen:
+            keys = {key, same_ad(o) if p["scope"] == "fr" and not is_spont(o) else None} - {None}
+            if keys & seen:
                 continue
-            seen.add(key)
+            seen |= keys
             o["source"] = s.id
             o.setdefault("sourceLabel", s.label)   # une offre de studio garde le nom du studio
             offers.append(o)
             kept += 1
         info.update(count=kept, total=r["total"])
         total += r["total"]
+        spont += r.get("spont", 0)
+        loading = loading or r.get("loading", False)
         for k in kinds:                # les sources qui n'ont que de l'alternance comptent dans chaque type
             kinds[k] += r.get("kinds", {}).get(k, r["total"])
         has_more = has_more or r["hasMore"]
@@ -102,7 +111,10 @@ def aggregate(p):
         offers.sort(key=lambda o: o.get("distance") if o.get("distance") is not None else 1e9)
     else:
         offers.sort(key=lambda o: o.get("date") or "", reverse=True)
+    if p["scope"] == "fr":
+        offers.sort(key=is_spont)      # les offres publiees avant les entreprises a contacter
     return {"total": total, "hasMore": has_more, "offers": offers, "sources": report, "kinds": kinds,
+            "spont": spont, "loading": loading,
             "missing": missing_sources(p)}
 
 
@@ -162,7 +174,10 @@ class Handler(BaseHTTPRequestHandler):
                 contrat=get("contrat", "apprentissage") if get("contrat") in ("apprentissage", "pro", "tous") else "apprentissage",
                 country=get("country", "de").lower(), city=get("city"),
                 kind="all" if get("kind") == "all" else "stage",
+                spont=get("spont") != "0",
             )
+            if get("contrat") == "stage":      # alternance (toutes formes) + stages
+                p.update(contrat="tous", stages=True)
             if p["scope"] == "game":
                 # alternance (toutes formes) dans les sources France, metiers techniques des studios
                 zone = get("zone", "fr").lower()

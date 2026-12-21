@@ -2,14 +2,15 @@
 
 Moteur de recherche d'alternances au design moderne : thème sombre ou clair (selon ton système, ou bouton en haut à droite),
 liste d'offres et **panneau de détail** côte à côte sur ordinateur, détail en feuille coulissante sur mobile.
-Il **regroupe les offres de 8 sources** en une seule recherche :
+Il **regroupe les offres de 9 sources** en une seule recherche :
 
 - recherche par **mots-clés**, **ville / code postal** (autocomplétion) et **rayon** (de 10 à 500 km, ou **toute la France** avec les offres les plus proches en premier), bouton **« Autour de moi »** ;
 - **uniquement les métiers de sortie de 42** : chaque offre, quelle que soit la source, doit avoir un titre de métier 42
   (développement web/logiciel/mobile, DevOps/cloud/réseaux, data & IA, cybersécurité, jeu vidéo & 3D, embarqué & bas niveau).
   Les faux amis (développeur commercial, agent de sécurité, community manager…) sont écartés.
   Règles dans `sources.py` (`PATTERNS_42`, `NOT_42`, `is_42`) ;
-- filtres **domaine** (un des métiers 42 ci-dessus) et **type de contrat** (apprentissage / pro) ;
+- filtres **domaine** (un des métiers 42 ci-dessus) et **type de contrat** (apprentissage / pro / les deux / + stages) ;
+- **offres publiées** et **entreprises à contacter** (candidature spontanée) comptées à part, les offres toujours en premier ;
 - **téléphone et mail du recruteur** quand ils sont publiés : appel en un clic, mail pré-rempli, bouton copier ;
 - **espace International** : recherche par pays, en télétravail, avec des mots-clés « stage / alternance » dans la langue locale ;
 - **espace Jeu vidéo** : les offres techniques de 23 studios (Ubisoft, Don't Nod, Voodoo, Larian, Epic, Riot…) et de l'AFJV,
@@ -40,6 +41,7 @@ La console indique quelles sources sont actives.
 |---|---|---|---|
 | **France Travail** | France | `FT_CLIENT_ID` + `FT_CLIENT_SECRET` ([francetravail.io](https://francetravail.io)) | Offres d'apprentissage et de contrats pro, souvent avec **téléphone / mail** |
 | **La bonne alternance** | France | `LBA_API_KEY` ([api.apprentissage.beta.gouv.fr](https://api.apprentissage.beta.gouv.fr/compte/profil)) | Offres d'alternance de plusieurs partenaires, plus des **entreprises qui recrutent en candidature spontanée** |
+| **Entreprises** | France | aucune | Alternances et stages publiés par 85 employeurs tech sur leur page carrières (Sopra Steria, Talan, Devoteam, Theodo, Datadog…) |
 | **Adzuna** | France + 13 pays | `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` ([developer.adzuna.com](https://developer.adzuna.com)) | Agrégateur de nombreux sites d'emploi |
 | **Jooble** | France + pays avec une clé | `JOOBLE_KEY_FR`, `JOOBLE_KEY_DE`… (une clé par pays) | Autre grand agrégateur |
 | **Arbeitnow** | Allemagne + télétravail | aucune | Werkstudent, Praktikum, Ausbildung… |
@@ -60,11 +62,11 @@ Si une source tombe en panne, les autres continuent : elle apparaît alors en ro
 - **Jooble :** 100 requêtes par jour et par clé. Les résultats sont mis en cache 15 min.
 - **Arbeitnow :** mettre un lien vers le site (présent en pied de page et sur chaque offre).
 - **AFJV :** l'appli lit son flux RSS public, au plus une fois par heure, pour ton usage personnel. Ses [conditions d'utilisation](https://afjv.com/a_propos.php) interdisent de réutiliser ses contenus sans autorisation, notamment sur un autre site : demande-la avant toute mise en ligne, ou retire `AFJV()` de la liste `SOURCES`.
-- **Studios :** leurs listes d'offres sont publiques. L'appli les lit au plus une fois par heure et renvoie toujours vers l'annonce du studio.
+- **Studios et entreprises :** leurs listes d'offres sont publiques. L'appli les lit au plus une fois par heure (studios) ou toutes les 6 h (entreprises) et renvoie toujours vers l'annonce d'origine.
 
-### Ajouter un studio
+### Ajouter un studio ou une entreprise
 
-Ajoute une ligne à la liste `STUDIOS` de `sources.py` : nom affiché, outil de recrutement, identifiant, recrute en France ou non.
+Dans `sources.py`, ajoute une ligne à la liste `STUDIOS` (nom affiché, outil de recrutement, identifiant, recrute en France ou non) ou à la liste `COMPANIES` (nom affiché, outil, identifiant).
 L'outil et l'identifiant se lisent dans l'adresse de la page carrières du studio :
 
 | Adresse de la page carrières | Outil | Identifiant |
@@ -80,6 +82,11 @@ Certaines API limitent le rayon de recherche : 200 km pour La bonne alternance, 
 Au-delà de ces limites, l'appli fait une recherche nationale puis garde les offres situées dans ton rayon.
 Jooble, qui ne fournit pas de coordonnées, reste plafonné à 80 km autour de la ville.
 Avec « Toute la France », chaque source fait une recherche nationale. Seule La bonne alternance trie l'ensemble de ses offres par distance. Pour les autres, le tri par distance ne porte que sur les offres déjà chargées, choisies par l'API dans l'ordre qui est le sien.
+
+### Comment La bonne alternance est interrogée
+
+L'API renvoie au maximum 150 entreprises par recherche. L'appli fait donc plusieurs recherches, par métier (développeur, systèmes et réseaux…) et autour de 24 points en France, puis réunit le tout.
+Cette liste se charge en arrière-plan en 1 à 2 minutes au démarrage, puis toutes les 12 h, sans dépasser la limite de 60 requêtes par minute. Pendant ce temps, l'appli marche déjà et indique « chargement en cours ».
 
 ### Points non vérifiés
 
@@ -106,7 +113,16 @@ Pour ajouter une source, crée une classe dans `sources.py` qui hérite de `Sour
 - **RGPD :** n'ajoute pas de scraping de mails (LinkedIn, etc.). Utilise uniquement les contacts publiés par les entreprises.
 - **À l'étranger :** un contrat d'alternance français se signe avec un employeur en France. Il peut inclure une mobilité à l'étranger d'un an au maximum.
 
-## Idées pour la suite
+## Feuille de route
+
+Prévu plus tard, rien de tout cela n'est commencé :
+
+1. **App mobile avec notifications** à chaque nouvelle offre. Il faudra un serveur en ligne qui surveille les offres même quand le PC est éteint, donc relire les règles des sources avant.
+2. **CV préenregistré** : un profil et un CV par personne, stockés de façon privée (jamais dans ce dépôt public).
+3. **Lettre de motivation préparée par IA** à partir du CV et de l'annonce, sans inventer d'expérience.
+4. **Mail personnalisé** avec le CV et la lettre joints, relu et validé avant chaque envoi. Beaucoup d'offres n'ont pas de mail publié : dans ce cas, l'appli prépare le texte à coller sur le site de l'entreprise.
+
+Autres idées :
 
 - Une carte (Leaflet + OpenStreetMap) à côté des résultats.
 - Un suivi de candidatures (envoyée → relancée → entretien) et des alertes mail sur les nouvelles offres.
