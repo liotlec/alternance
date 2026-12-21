@@ -7,6 +7,7 @@ liotlec alternative - serveur de recherche d'alternances (multi-sources).
   jeu video l'AFJV et les pages carrieres des studios), fusionne et dedoublonne les offres.
   Aucune offre fictive : sans source configuree pour une recherche, la reponse est vide
   et indique quelles cles ajouter ("missing").
+- /api/account : comptes (profil, preferences, CV, favoris), voir accounts.py.
 - Aucune dependance : Python 3.8+ suffit.
 
 Lancement :  python server.py   puis http://localhost:8000
@@ -41,6 +42,7 @@ def load_env():
 
 
 load_env()  # avant l'import des sources, qui lisent les cles
+from accounts import PREFIX, AccountRoutes  # noqa: E402
 from sources import COUNTRIES, DOMAINS, GAME_KINDS, GAME_ZONES, SOURCES, fold, same_ad  # noqa: E402
 
 PORT = int(os.environ.get("PORT", "8000"))
@@ -138,15 +140,18 @@ def status():
 
 # --------------------------------------------------------------------------- http
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(AccountRoutes, BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("  %s\n" % (fmt % args))
 
-    def send_json(self, payload, code=200):
+    def send_json(self, payload, code=200, headers=()):
         body = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -156,7 +161,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(status())
         if url.path == "/api/search":
             return self.handle_search(urllib.parse.parse_qs(url.query))
+        if self.is_account(url.path):
+            return self.handle_account("GET", url.path)
         return self.serve_static(url.path)
+
+    @staticmethod
+    def is_account(path):
+        return path == PREFIX or path.startswith(PREFIX + "/")
+
+    def write_request(self):
+        path = urllib.parse.urlparse(self.path).path
+        if self.is_account(path):
+            return self.handle_account(self.command, path)
+        self.send_json({"error": "Adresse inconnue."}, 404)
+
+    do_POST = do_PUT = do_DELETE = write_request
 
     def handle_search(self, qs):
         get = lambda k, d="": (qs.get(k) or [d])[0].strip()
@@ -210,6 +229,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")      # aucun autre site ne peut afficher l'appli dans un cadre
         self.end_headers()
         self.wfile.write(body)
 

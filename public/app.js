@@ -198,13 +198,17 @@
 
   /* ================================================================ favoris */
   const FAV_KEY = "liotlec:favoris";
-  let favs;
-  try {
-    // reprend aussi les favoris enregistres sous l'ancien nom du site
-    favs = new Map(JSON.parse(localStorage.getItem(FAV_KEY) || localStorage.getItem("alterno:favoris") || "[]").map((o) => [o.id, o]));
-  } catch { favs = new Map(); }
+  const OLD_FAV_KEY = "alterno:favoris";   // ancien nom du site
+  let account = null;                      // compte connecte (voir account.js) : ses favoris sont alors sur le serveur
+  function browserFavs() {
+    try { return new Map(JSON.parse(localStorage.getItem(FAV_KEY) || localStorage.getItem(OLD_FAV_KEY) || "[]").map((o) => [o.id, o])); }
+    catch { return new Map(); }
+  }
+  let favs = browserFavs();
   function saveFavs() {
-    try { localStorage.setItem(FAV_KEY, JSON.stringify([...favs.values()])); } catch { /* stockage plein ou bloque */ }
+    if (!account) {
+      try { localStorage.setItem(FAV_KEY, JSON.stringify([...favs.values()])); } catch { /* stockage plein ou bloque */ }
+    }
     const b = $("#fav-count");
     b.textContent = favs.size;
     b.hidden = !favs.size;
@@ -216,10 +220,36 @@
     const adding = !favs.has(id);
     if (adding) favs.set(id, o); else favs.delete(id);
     saveFavs();
+    if (account) {
+      window.liotlec.saveFavs(adding ? { add: [o] } : { remove: id }).catch((err) => {
+        if (account) { if (adding) favs.delete(id); else favs.set(id, o); saveFavs(); renderResults(); refreshDetail(); }
+        toast(err.message, "info");
+      });
+    }
     toast(adding ? "Ajouté aux favoris" : "Retiré des favoris", "star");
     renderResults();
     refreshDetail();
     if (adding) $$(`[data-fav-id="${CSS.escape(id)}"]`).forEach((b) => b.classList.add("pop"));
+  }
+  // connexion, deconnexion ou profil modifie
+  function setAccount(acc) {
+    const arriving = acc && !account;
+    account = acc;
+    if (acc) {
+      favs = new Map(acc.favs.map((o) => [o.id, o]));
+      const local = browserFavs();
+      if (arriving && local.size) {        // favoris ajoutes avant de se connecter : ils rejoignent le compte
+        local.forEach((o, id) => { if (!favs.has(id)) favs.set(id, o); });
+        acc.favs = [...favs.values()];
+        window.liotlec.saveFavs({ add: [...local.values()] })
+          .then(() => { localStorage.removeItem(FAV_KEY); localStorage.removeItem(OLD_FAV_KEY); })
+          .catch((err) => toast(err.message, "info"));
+      }
+    } else favs = browserFavs();
+    saveFavs();
+    renderMySearch();
+    if (isResults() && (state.favOnly || state.offers.length)) renderResults();   // pas pendant un premier chargement
+    refreshDetail();
   }
   const syncFav = () => $("#fav-only").setAttribute("aria-pressed", String(state.favOnly));
 
@@ -694,6 +724,36 @@
     else { state.favOnly = false; syncFav(); setMode(false); document.title = DEFAULT_TITLE; }
   });
 
+  /* ================================================================ recherche enregistree dans le compte */
+  function searchWith(p) {
+    if (p.domain === "game") { setZone("fr"); setScope("game"); state.domain = ""; }
+    else { setScope("fr"); state.domain = p.domain in state.domains ? p.domain : ""; }
+    $("#q").value = p.q || "";
+    pickLoc(p.loc || null);
+    state.distance = parseDist(p.distance);
+    $("#distance").value = String(state.distance);
+    state.sort = state.distance === "all" && p.loc ? "distance" : "date";
+    $("#sort").value = state.sort;
+    state.contrat = p.contrat; state.published = !!p.published; state.contactOnly = false;
+    syncContrat(); syncToggles();
+    runSearch();
+  }
+  const CONTRAT_LABEL = { apprentissage: "apprentissage", pro: "contrat pro", tous: "alternance", stage: "alternance et stages" };
+  function renderMySearch() {
+    const p = account?.prefs, el = $("#my-search");
+    if (!account) {
+      el.innerHTML = `<button type="button" class="link-btn" data-open-account="register">Crée ton compte</button><span>pour garder ton CV, ton profil et ta recherche.</span>`;
+    } else if (!p) {
+      el.innerHTML = `<span>Salut ${esc(account.profile.firstName)} !</span><button type="button" class="link-btn" data-open-account="search">Enregistre ta recherche</button><span>pour la lancer en un clic.</span>`;
+    } else {
+      const parts = [p.q, DOMAIN_META[p.domain]?.short || (p.q ? "" : "Tous les métiers"),
+        p.loc ? `${p.loc.nom}${p.distance === "all" ? " et toute la France" : ` · ${p.distance} km`}` : "Toute la France", p.domain === "game" ? "" : CONTRAT_LABEL[p.contrat]];
+      el.innerHTML = `<button type="button" class="chip-btn" id="run-mine">${icon("sparkle")}<b>Ma recherche</b><span>${esc(parts.filter(Boolean).join(" · "))}</span></button>
+        <button type="button" class="link-btn" data-open-account="search">Modifier</button>`;
+    }
+  }
+  $("#my-search").addEventListener("click", (e) => { if (e.target.closest("#run-mine")) searchWith(account.prefs); });
+
   /* ================================================================ rendu de la liste */
   function contextLabel() {
     const dom = isGame() ? "Jeu vidéo" : state.domain ? (DOMAIN_META[state.domain]?.short || state.domains[state.domain]) : "";
@@ -925,25 +985,54 @@
   }
 
   /* ================================================================ panneau de detail */
-  function mailtoHref(o) {
+  const monthOf = (ym, lang) => new Date(+ym.slice(0, 4), +ym.slice(5) - 1, 1).toLocaleDateString(lang, { month: "long", year: "numeric" });
+  // message de candidature, complete avec le profil si on est connecte
+  function application(o, { short = false } = {}) {
+    const p = account?.profile || {}, start = p.start || "2027-11", school = p.school || "42";
+    const lines = (...list) => list.filter(Boolean).join("\n");
+    const block = (text) => (text ? `${text}\n\n` : "");
+    const sign = account ? lines([p.firstName, p.lastName].filter(Boolean).join(" "), p.phone, account.user.email, p.linkedin, p.github, p.website) : "";
+    const hello = o.contact?.name;
     let subject, body;
     if (o.country && !FRENCH_SPEAKING.includes(o.country)) {
       // offre a l'etranger dans un pays non francophone : modele en anglais
       subject = `Application – ${o.title}`;
-      body = `Dear ${o.contact.name || "Hiring Team"},\n\n` +
+      body = `Dear ${hello || "Hiring Team"},\n\n` +
         `I am writing regarding your opening "${o.title}".\n` +
-        `I am a software engineering student at 42 (peer-to-peer coding school, France) and I am looking for an international experience starting in November 2027.\n\n` +
-        `Please find my CV attached. I would be glad to discuss this opportunity with you.\n\nKind regards,\n`;
+        `I am a software engineering student at ${school}${/^42\b/.test(school) ? " (peer-to-peer coding school, France)" : ""} and I am looking for an international experience starting in ${monthOf(start, "en-GB")}.\n\n` +
+        block(lines(p.skills && `Skills: ${p.skills}`, p.languages && `Languages: ${p.languages}`)) +
+        `Please find my CV attached. I would be glad to discuss this opportunity with you.\n\nKind regards,\n${sign}`;
     } else {
-      subject = `Candidature ${o.country ? "" : "alternance "}– ${o.title}`;
-      body = `Bonjour${o.contact.name ? " " + o.contact.name : ""},\n\n` +
-        `Je vous contacte au sujet de votre offre « ${o.title} ».\n` +
-        (o.country
-          ? `Étudiant(e) à 42, je recherche une expérience à l'international à partir de novembre 2027 et votre offre correspond à mon projet.\n\n`
-          : `Étudiant(e) à 42, je recherche une alternance à partir de novembre 2027 et votre offre correspond à mon projet.\n\n`) +
-        `Vous trouverez mon CV en pièce jointe. Je reste disponible pour un échange.\n\nBien cordialement,\n`;
+      const month = monthOf(start, "fr-FR"), from = (/^[aoé]/.test(month) ? "d'" : "de ") + month;   // "d'octobre", "de novembre"
+      const spont = isSpont(o);
+      subject = spont ? `Candidature spontanée – alternance à partir ${from}` : `Candidature ${o.country ? "" : "alternance "}– ${o.title}`;
+      body = `Bonjour${hello ? " " + hello : ""},\n\n` +
+        (spont ? `Je vous adresse ma candidature spontanée pour rejoindre ${o.company}.\n` : `Je vous contacte au sujet de votre offre « ${o.title} ».\n`) +
+        `Étudiant(e) à ${school}, je recherche ${o.country ? "une expérience à l'international" : "une alternance"} à partir ${from}` +
+        `${spont ? "" : " et votre offre correspond à mon projet"}.\n\n` +
+        block(!short && p.about) +
+        block(lines(p.skills && `Compétences : ${p.skills}`, p.languages && `Langues : ${p.languages}`, p.rhythm && `Rythme souhaité : ${p.rhythm}`)) +
+        `Vous trouverez mon CV en pièce jointe. Je reste disponible pour un échange.\n\nBien cordialement,\n${sign}`;
     }
-    return `mailto:${o.contact.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    return { subject, body };
+  }
+  function mailtoHref(o) {
+    const link = ({ subject, body }) => `mailto:${o.contact.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const full = link(application(o));
+    return full.length <= 2000 ? full : link(application(o, { short: true }));   // Windows coupe les liens mail trop longs
+  }
+  // CV et message prets a l'emploi, sous le contact du recruteur
+  function dossierHtml(o) {
+    if (!account) return "";
+    const cv = account.cv;
+    return `<section class="d-card"><h3>${icon("user")}Mon dossier</h3>
+      <div class="dossier">
+        ${cv ? `<a class="btn btn-sm" href="/api/account/cv?telecharger" download title="${esc(cv.name)}">${icon("download")}Mon CV</a>`
+          : `<button type="button" class="btn btn-sm" data-open-account="cv">${icon("plus")}Ajouter mon CV</button>`}
+        <button type="button" class="btn btn-sm" data-copy="${esc(application(o).body)}">${icon("copy")}Copier mon message</button>
+        <button type="button" class="link-btn" data-open-account="profile">Modifier mon profil</button>
+      </div>
+      <p class="d-note">${o.contact?.email ? "« Écrire » ouvre un mail déjà rempli : relis-le et joins ton CV avant d'envoyer." : "Colle ton message sur le site de l'annonce, relis-le, puis ajoute ton CV."}</p></section>`;
   }
 
   function detailHtml(o) {
@@ -1004,6 +1093,7 @@
         <button type="button" class="fav-btn${isFav ? " on" : ""}" data-fav data-fav-id="${esc(o.id)}" aria-pressed="${isFav}" aria-label="Favori" title="${isFav ? "Retirer des favoris" : "Ajouter aux favoris"}">${icon("star")}</button>
       </div>
       <section class="d-card"><h3>${icon("phone")}Contact recruteur</h3>${contact}</section>
+      ${dossierHtml(o)}
       ${facts.length ? `<section class="d-facts">${facts.map(([k, v, ic]) => `<div class="fact">${icon(ic)}<div><span>${k}</span><b>${esc(v)}</b></div></div>`).join("")}</section>` : ""}
       ${o.description ? `<section class="d-card"><h3>${icon("info")}Description</h3><div class="d-text">${linkify(highlight(o.description, state.q))}</div></section>` : ""}
       <footer class="d-foot">${map}${o.url && via ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">Annonce sur ${esc(via)}${icon("arrow-up-right")}</a>` : ""}</footer>
@@ -1086,7 +1176,7 @@
     const b = e.target.closest("[data-copy]");
     if (!b) return;
     try { await navigator.clipboard.writeText(b.dataset.copy); toast("Copié dans le presse-papiers", "copy"); }
-    catch { toast(b.dataset.copy, "copy"); }
+    catch { toast(b.dataset.copy.length > 80 ? "Copie impossible dans ce navigateur" : b.dataset.copy, "copy"); }
   });
 
   /* ================================================================ clavier */
@@ -1101,14 +1191,14 @@
   document.addEventListener("keydown", (e) => {
     const t = e.target, tag = (t.tagName || "").toLowerCase();
     const typing = tag === "input" || tag === "textarea" || tag === "select" || t.isContentEditable;
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || $("dialog[open]")) return;
     if (e.key === "/" && !typing) { e.preventDefault(); $("#q").focus(); $("#q").select(); return; }
     if (e.key === "Escape") {
       if ($("#detail").classList.contains("open")) closeSheet();
       else if (typing) t.blur();
       return;
     }
-    if (typing || !isResults() || $("#sources-dialog").open) return;
+    if (typing || !isResults()) return;
     const onCard = t.classList?.contains("card-hit");
     if (e.key === "j" || (onCard && e.key === "ArrowDown")) { e.preventDefault(); moveSelection(1); }
     else if (e.key === "k" || (onCard && e.key === "ArrowUp")) { e.preventDefault(); moveSelection(-1); }
@@ -1170,6 +1260,7 @@
   /* ================================================================ demarrage */
   async function init() {
     saveFavs();
+    renderMySearch();
     syncThemeMeta();
     renderCountdown();
     try {
@@ -1190,5 +1281,7 @@
     if (readUrl()) runSearch({ push: false, animate: false });
     else if (wide.matches) $("#q").focus({ preventScroll: true });
   }
+  // outils partages avec account.js
+  window.liotlec = { $, $$, icon, esc, debounce, initials, hashStr, fmtInt, fetchCommunes, locLabel, DOMAIN_META, DISTANCES, setAccount, searchWith };
   init();
 })();

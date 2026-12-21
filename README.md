@@ -18,6 +18,7 @@ Il **regroupe les offres de 9 sources** en une seule recherche :
   et le nombre d'offres par type : alternance, + stages, tous postes ;
 - source indiquée (**« via … »**) dans le détail de chaque offre, puces pour **masquer / afficher une source**, tri **plus récentes / plus proches** ;
 - **doublons supprimés** entre sources, **favoris** (étoile), filtre **« Avec contact »**, URL partageable ;
+- **compte** (facultatif) : profil, **CV en PDF**, recherche enregistrée à relancer en un clic, favoris, et messages de candidature complétés avec tes infos ;
 - raccourcis clavier : <kbd>/</kbd> pour chercher, <kbd>J</kbd> / <kbd>K</kbd> pour passer d'une offre à l'autre, <kbd>Échap</kbd> pour fermer.
 
 ## Lancer
@@ -25,7 +26,7 @@ Il **regroupe les offres de 9 sources** en une seule recherche :
 Python 3.8+ suffit, sans `pip install`.
 
 Sous Windows, double-clique sur `lancer.bat` : le site s'ouvre tout seul. Pour l'arrêter, ferme la fenêtre noire.
-Après une modification de `server.py`, `sources.py` ou `.env`, ferme la fenêtre noire puis relance `lancer.bat`.
+Après une modification de `server.py`, `sources.py`, `accounts.py` ou `.env`, ferme la fenêtre noire puis relance `lancer.bat`.
 
 Ou en ligne de commande, puis ouvre http://localhost:8000 :
 
@@ -34,6 +35,19 @@ python server.py
 ```
 
 La console indique quelles sources sont actives.
+
+## Les comptes
+
+Le bouton en haut à droite permet de créer un compte. L'appli marche aussi sans compte.
+
+- **Où sont les données ?** Sur ton PC seulement, dans `data/liotlec.db`. Le dossier `data/` est exclu de Git : aucun profil ni CV ne part sur GitHub. Ne l'ajoute jamais à la main.
+- **Chacun son PC, chacun ses comptes.** Un compte créé sur un PC n'existe pas sur un autre. Pour changer de PC, copie le dossier `data/`.
+- **Sécurité :** les mots de passe ne sont gardés que sous forme d'empreinte (scrypt), la session dure 30 jours, et 5 essais ratés bloquent la connexion une minute. Le fichier n'est pas chiffré : une personne qui utilise ta session Windows peut lire ton profil et ton CV.
+- **CV :** un PDF de 5 Mo au maximum. Un lien mail ne peut pas joindre un fichier tout seul : télécharge ton CV depuis « Mon dossier », dans le détail d'une offre, puis joins-le.
+- **Mot de passe oublié :** `python accounts.py mot-de-passe ton@adresse.fr` dans ce dossier.
+- **Supprimer un compte** (onglet « Compte ») efface aussi son profil, son CV et ses favoris.
+
+Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses mail et des mentions RGPD : le serveur actuel n'écoute que sur ton PC.
 
 ## Les sources
 
@@ -99,9 +113,12 @@ Pour Jooble, l'adresse à utiliser pour chaque pays (`fr.jooble.org`…) n'est p
 ```
 server.py                   serveur HTTP + agrégation des sources (en parallèle, dédoublonnage)
 sources.py                  une classe par source + référentiels (domaines, pays, mots-clés)
+accounts.py                 comptes : inscription, connexion, profil, CV, favoris (SQLite)
+data/                       données des comptes, créé tout seul, jamais publié
 public/index.html           page
 public/style.css            design (clair / sombre, responsive)
 public/app.js               recherche, autocomplétion, filtres, favoris, panneau de détail, rendu
+public/account.js           fenêtre « Mon compte »
 ```
 
 Pour ajouter une source, crée une classe dans `sources.py` qui hérite de `Source` (méthodes `enabled`, `covers`, `search`), puis ajoute-la à la liste `SOURCES`.
@@ -115,12 +132,11 @@ Pour ajouter une source, crée une classe dans `sources.py` qui hérite de `Sour
 
 ## Feuille de route
 
-Prévu plus tard, rien de tout cela n'est commencé :
+Déjà fait : les comptes, avec profil, préférences et CV préenregistré. Prévu plus tard, pas encore commencé :
 
 1. **App mobile avec notifications** à chaque nouvelle offre. Il faudra un serveur en ligne qui surveille les offres même quand le PC est éteint, donc relire les règles des sources avant.
-2. **CV préenregistré** : un profil et un CV par personne, stockés de façon privée (jamais dans ce dépôt public).
-3. **Lettre de motivation préparée par IA** à partir du CV et de l'annonce, sans inventer d'expérience.
-4. **Mail personnalisé** avec le CV et la lettre joints, relu et validé avant chaque envoi. Beaucoup d'offres n'ont pas de mail publié : dans ce cas, l'appli prépare le texte à coller sur le site de l'entreprise.
+2. **Lettre de motivation préparée par IA** à partir du CV et de l'annonce, sans inventer d'expérience.
+3. **Mail personnalisé** avec le CV et la lettre joints, relu et validé avant chaque envoi. Beaucoup d'offres n'ont pas de mail publié : dans ce cas, l'appli prépare le texte à coller sur le site de l'entreprise.
 
 Autres idées :
 

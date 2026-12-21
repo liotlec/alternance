@@ -3,5 +3,10 @@
 .env.*
 !.env.example
 
+# Comptes, CV et favoris : donnees personnelles, ne jamais les publier
+data/
+*.db
+*.db-*
+
 __pycache__/
 *.pyc
