@@ -3,7 +3,7 @@ liotlec alternative - serveur de recherche d'alternances (multi-sources).
 
 - Sert l'interface (dossier public/).
 - /api/search : interroge en parallele toutes les sources configurees
-  (France Travail, La bonne alternance, Adzuna, Jooble, Arbeitnow, Remotive, et pour le
+  (France Travail, La bonne alternance, Adzuna, Jooble, Arbeitnow, Himalayas, Remotive, Jobicy, et pour le
   jeu video l'AFJV et les pages carrieres des studios), fusionne et dedoublonne les offres.
   Aucune offre fictive : sans source configuree pour une recherche, la reponse est vide
   et indique quelles cles ajouter ("missing").

@@ -20,6 +20,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import threading
 import time
 import unicodedata
@@ -28,7 +29,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 
@@ -145,23 +146,53 @@ def http_json(url, *, method="GET", json_body=None, form=None, headers=None, ttl
     return result
 
 
+def windows_fetch(url):
+    """Lit une page avec le curl de Windows : il verifie aussi le certificat du site, mais sait telecharger une autorite
+    de certification que Windows ne connait pas encore (Python, lui, refuse alors le site)."""
+    curl = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "curl.exe")
+    if os.name != "nt" or not os.path.exists(curl) or not url.startswith("https://"):
+        return None
+    r = subprocess.run([curl, "-sSfL", "--proto", "=https", "--proto-redir", "=https", "-m", "20", "-A", UA, "--", url],
+                       capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return r.stdout.decode("utf-8", errors="replace") if r.returncode == 0 else None
+
+
 def http_text(url, *, ttl=3600, name="Flux"):
-    """Comme http_json, pour un texte brut (flux RSS)."""
+    """Comme http_json, pour un texte brut (flux RSS, page web)."""
     key = ("TEXT", url)
     hit = _cache.get(key)
     if ttl and hit and hit[0] > time.time():
         return hit[1]
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/rss+xml, application/xml, text/xml"})
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/rss+xml, application/xml, text/xml, text/html"})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             text = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         raise ApiError(f"{name} a répondu {e.code}.") from e
     except urllib.error.URLError as e:
-        raise ApiError(f"{name} injoignable ({e.reason}).") from e
+        text = windows_fetch(url) if "CERTIFICATE_VERIFY_FAILED" in str(e.reason) else None
+        if text is None:
+            raise ApiError(f"{name} injoignable ({e.reason}).") from e
     if ttl:
         _cache[key] = (time.time() + ttl, text)
     return text
+
+
+def rss_items(text, name):
+    """Annonces d'un flux RSS (un flux avec des entites XML declarees est refuse)."""
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        raise ApiError(f"{name} : flux inattendu.")
+    try:
+        return ET.fromstring(text).findall(".//item")
+    except ET.ParseError as e:
+        raise ApiError(f"{name} : flux illisible.") from e
+
+
+def rss_date(it):
+    try:
+        return parsedate_to_datetime(it.findtext("pubDate")).astimezone(timezone.utc).isoformat()
+    except (TypeError, ValueError):
+        return ""
 
 
 def city_of(location):
@@ -268,8 +299,11 @@ NOT_42 = _rx(
     r"reseaux? sociaux", r"social media", r"community manag", r"agent de securite",
     r"securite (incendie|au travail|privee|des biens|des personnes)", r"\bq?hse\b", r"back.?office", r"front.?office",
     r"comptab", r"teleprospect", r"marketing", r"vertrieb", r"\bsales\b", r"account manager", r"recrut", r"recruit",
-    r"ressources humaines", r"\brh\b", r"charge\S* de communication", r"growth", r"e-commerce", r"webmaster",
-    r"reparat", r"3d industriel", r"dessinat", r"\bbim\b", r"projeteu", r"scrum master", r"product manager", r"chef de produit")
+    r"ressources humaines", r"\brh\b", r"charge\S* de communication", r"communication interne", r"growth", r"e-commerce", r"webmaster",
+    r"(ingenieur\S*|technicien\S*|charge\S*) (en |de |du )?developpement (de |des )?(nouveaux )?(produits?|procedes?)\b(?!.*(logiciel|software|web))",
+    r"(corporate|talent|people|organi[sz]ational|product|clinical|drug|process|partnerships?) development\b(?!.*(software|engineer))",
+    r"\bai (trainer|training project)", r"bilingual", r"\btutor", r"puzzle", r"translat", r"linguist",      # missions en ligne a la tache
+    r"\bachats?\b", r"reparat", r"3d industriel", r"dessinat", r"\bbim\b", r"projeteu", r"scrum master", r"product manager", r"chef de produit")
 
 
 # Dans le jeu video, un titre peut contenir un mot technique sans etre un poste de dev :
@@ -836,7 +870,7 @@ class Arbeitnow(Source):
     ZONES = {"europe", "eu", "emea", "worldwide", "monde", "allemagne", "germany", "deutschland"}
 
     def covers(self, p):
-        return p["scope"] == "intl" and p["country"] in ("de", "remote")
+        return p["scope"] == "intl"
 
     def fetch_all(self):
         jobs = []
@@ -853,6 +887,9 @@ class Arbeitnow(Source):
             if p["country"] == "remote" and not j.get("remote"):
                 continue
             loc = j.get("location") or ""
+            codes = countries_in(loc) or {"de"}      # surtout allemand, mais publie aussi ailleurs en Europe
+            if p["country"] != "remote" and p["country"] not in codes:
+                continue
             # en teletravail, "ville" = zone (Europe, Allemagne...) : les offres Arbeitnow sont basees en Allemagne
             zone_ok = p["country"] == "remote" and fold(p["city"]) in self.ZONES
             if p["city"] and not zone_ok and fold(p["city"]) not in fold(loc):
@@ -866,11 +903,10 @@ class Arbeitnow(Source):
                 continue
             items.append(offer(
                 id=f"abn-{j.get('slug')}", title=j.get("title"), company=j.get("company_name"),
-                # Arbeitnow est surtout allemand mais publie aussi ailleurs en Europe : on garde le lieu tel quel
                 location=f"{loc or 'Lieu non précisé'}{' · télétravail possible' if j.get('remote') else ''}",
                 date=j.get("created_at"), contract=", ".join((j.get("job_types") or [])[:2]),
                 sector=", ".join((j.get("tags") or [])[:3]), description=desc, url=j.get("url"),
-                country="de", contact=contact_from_text(desc)))
+                country=next((c for c in (p["country"], *sorted(codes)) if c in COUNTRIES and c != "remote"), "de"), contact=contact_from_text(desc)))
         items.sort(key=lambda o: o["date"], reverse=True)
         return page_slice(items, p["page"])
 
@@ -906,6 +942,93 @@ class Remotive(Source):
                           "internship": "Stage"}.get(j.get("job_type") or "", j.get("job_type") or ""),
                 salary=j.get("salary"), sector=j.get("category"), description=desc, url=j.get("url"),
                 country="remote", contact=contact_from_text(desc)))
+        return page_slice(items, p["page"])
+
+
+# --------------------------------------------------------------------------- Himalayas (sans cle)
+
+class Himalayas(Source):
+    """Offres a distance, pays par pays. Conditions Himalayas : lien "applicationLink" inchange pour postuler,
+    source citee, offres expirees retirees, pas de transmission a d'autres sites d'emploi."""
+    id, label, scope, home = "himalayas", "Himalayas", "intl", "https://himalayas.app"
+    note = "Offres à distance dans chaque pays, sans clé"
+    URL = "https://himalayas.app/jobs/api/search"
+    WORDS = {"dev": ("software", "developer"), "sysres": ("devops", "cloud"), "data": ("data", "machine learning"), "cyber": ("security",),
+             "game": ("game",), "embedded": ("embedded", "firmware"), "": ("software", "data", "security")}
+    TYPES = {"Intern": "Stage", "Full Time": "Temps plein", "Part Time": "Temps partiel", "Contractor": "Freelance / contrat", "Temporary": "CDD"}
+    pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="himalayas")
+
+    def ask(self, params):
+        """Une ou deux pages de 20 offres (sans cle, Himalayas limite vite le nombre d'appels)."""
+        jobs = []
+        for page in (1, 2):
+            try:
+                d = http_json(f"{self.URL}?{urllib.parse.urlencode({**params, 'page': page})}", ttl=6 * 3600, name="Himalayas")[2] or {}
+            except ApiError as e:
+                return jobs or e
+            jobs += d.get("jobs") or []
+            if (d.get("totalCount") or 0) <= 20 * page:
+                break
+        return jobs
+
+    def search(self, p):
+        remote = p["country"] == "remote"
+        where = {"worldwide": "true"} if remote else {"country": p["country"].upper()}
+        # peu de stages ouverts au monde entier : on y ajoute les postes debutants
+        levels = [{}] if p["kind"] == "all" else [{"employment_type": "Intern"}] + ([{"seniority": "Entry-level"}] if remote else [])
+        asks = [{"q": w, **where, **level} for level in levels
+                for w in ([p["q"]] if p["q"] else self.WORDS.get(p["domain"], self.WORDS[""]))]
+        answers = list(self.pool.map(self.ask, asks))
+        if all(isinstance(a, ApiError) for a in answers):
+            raise answers[0]
+        items, now = {}, time.time()
+        for j in (j for a in answers if not isinstance(a, ApiError) for j in a):
+            desc = strip_html(j.get("description"))
+            if j.get("guid") in items or (j.get("expiryDate") or now) < now or not keep(j.get("title") or "", desc, p):
+                continue
+            if p["kind"] == "stage" and j.get("employmentType") == "Contractor":      # missions freelance
+                continue
+            zones = j.get("locationRestrictions") or []
+            place = COUNTRIES[p["country"]]["name"] if not remote else "monde entier"
+            low, high = j.get("minSalary"), j.get("maxSalary")
+            period = {"annual": "an", "hourly": "heure", "monthly": "mois"}.get(j.get("salaryPeriod") or "annual", "")
+            items[j.get("guid")] = offer(
+                id=f"him-{fold(j.get('companySlug'))}-{str(j.get('guid')).rstrip('/').rsplit('/', 1)[-1]}", title=j.get("title"), company=j.get("companyName"),
+                logo=j.get("companyLogo"), date=j.get("pubDate"), contract=self.TYPES.get(j.get("employmentType"), j.get("employmentType")),
+                location=f"Télétravail · {place}" + (f" et {len(zones) - 1} autres pays" if len(zones) > 2 else ""),
+                salary=(f"{low:,} à {high:,} {j.get('currency') or ''}".replace(",", " ") + (f" / {period}" if period else "")) if low and high else "",
+                description=desc, url=j.get("applicationLink") or j.get("guid"), country=p["country"], contact=contact_from_text(desc))
+        return page_slice(sorted(items.values(), key=lambda o: o["date"], reverse=True), p["page"])
+
+
+# --------------------------------------------------------------------------- Jobicy (sans cle)
+
+class Jobicy(Source):
+    """Offres en teletravail. Conditions Jobicy : citer Jobicy et renvoyer vers l'annonce sur Jobicy."""
+    id, label, scope, home = "jobicy", "Jobicy", "intl", "https://jobicy.com"
+    URL = "https://jobicy.com/api/v2/remote-jobs?count=100"
+
+    def covers(self, p):
+        return p["scope"] == "intl" and p["country"] == "remote"
+
+    def search(self, p):
+        items = []
+        for j in (http_json(self.URL, ttl=6 * 3600, name="Jobicy")[2] or {}).get("jobs") or []:
+            title, zone = html.unescape(j.get("jobTitle") or ""), j.get("jobGeo") or ""
+            zone = ", ".join(zone) if isinstance(zone, list) else zone
+            types = j.get("jobType") if isinstance(j.get("jobType"), list) else [j.get("jobType") or ""]
+            if p["city"] and fold(p["city"]) not in fold(zone) and fold(zone) not in ("anywhere", "worldwide"):
+                continue
+            if p["kind"] == "stage" and not any(w in fold(f"{title} {' '.join(types)} {j.get('jobLevel')}") for w in STAGE_WORDS):
+                continue
+            desc = strip_html(j.get("jobDescription"))
+            if keep(title, desc, p):
+                items.append(offer(
+                    id=f"jcy-{j.get('id')}", title=title, company=html.unescape(j.get("companyName") or ""), logo=j.get("companyLogo"),
+                    location=f"Télétravail · {zone}" if zone else "Télétravail", date=j.get("pubDate"),
+                    contract=" / ".join({"Full-Time": "Temps plein", "Part-Time": "Temps partiel", "Internship": "Stage", "Contract": "Freelance / contrat"}.get(t, t) for t in types),
+                    description=desc, url=j.get("url"), country="remote", contact=contact_from_text(desc)))
+        items.sort(key=lambda o: o["date"], reverse=True)
         return page_slice(items, p["page"])
 
 
@@ -1042,8 +1165,15 @@ def french_city(text):
     return ""
 
 
+def tidy_city(text):
+    """Ville telle qu'on l'ecrit : "LILLE" -> "Lille", "Puteaux La Défense" -> "Puteaux", "AL Paris HO" (siege) -> "Paris"."""
+    city = re.sub(r"^AL\s+|\s+HO$|(?<=\w)\s+La Défense$", "", " ".join(str(text or "").split()))
+    return city.title() if city.isupper() else city
+
+
 def geocode_fr(city, dep=""):
     """Centre d'une commune francaise (geo.api.gouv.fr), garde en memoire."""
+    city = re.sub(r"(?i)-lez-", "-lès-", {"aubevoye": "Le Val d'Hazey"}.get(fold(city), city))
     params = {"nom": city, "fields": "centre", "boost": "population", "limit": 1}
     if re.fullmatch(r"\d{2,3}|2[AB]", dep):
         params["codeDepartement"] = dep
@@ -1120,6 +1250,19 @@ def game_match(r, p):
     return not city or bool(re.search(CITY_ALIASES.get(city, re.escape(city)), r["where"]))
 
 
+def inner_span(page, css):
+    """Contenu du premier <span class="css"> d'une page, spans imbriques compris."""
+    m = re.search(rf'<span[^>]*class="{css}"[^>]*>', page)
+    if not m:
+        return ""
+    depth = 1
+    for tag in re.finditer(r"<(/?)span\b[^>]*>", page[m.end():]):
+        depth += -1 if tag.group(1) else 1
+        if not depth:
+            return page[m.end():m.end() + tag.start()]
+    return ""
+
+
 def game_details(r):
     """Texte complet d'une offre (les listes SmartRecruiters / Greenhouse ne le contiennent pas)."""
     ats, key, jid = r["detail"]
@@ -1129,6 +1272,14 @@ def game_details(r):
             secs = (d.get("jobAd") or {}).get("sections") or {}
             texts = [strip_html((secs.get(k) or {}).get("text")) for k in ("jobDescription", "qualifications", "additionalInformation")]
             return "\n\n".join(x for x in texts if x), d.get("postingUrl")
+        if ats == "wd":
+            tenant, (host, site) = key.split(".")[0], key.split("/")
+            d = http_json(f"https://{host}.myworkdayjobs.com/wday/cxs/{tenant}/{site}{jid}", ttl=6 * 3600, name=r["company"])[2] or {}
+            info = d.get("jobPostingInfo") or {}
+            r["date"] = iso(info.get("startDate")) or r["date"]      # la liste ne dit que "il y a plus de 30 jours"
+            return strip_html(info.get("jobDescription")), info.get("externalUrl")
+        if ats == "sf":
+            return strip_html(inner_span(http_text(jid, ttl=6 * 3600, name=r["company"]), "jobdescription")), None
         d = http_json(f"https://boards-api.greenhouse.io/v1/boards/{key}/jobs/{jid}", ttl=6 * 3600, name=r["company"])[2] or {}
         return strip_html(html.unescape(d.get("content") or "")), d.get("absolute_url")
     except ApiError:
@@ -1215,7 +1366,8 @@ class CareerPages(Source):
     SR_COUNTRY = ""        # limite SmartRecruiters a un pays ("fr")
     loaders = _LOAD_POOL
     BOARDS = {"sr": "https://careers.smartrecruiters.com/{}", "gh": "https://boards.greenhouse.io/{}",
-              "lever": "https://jobs.lever.co/{}", "ashby": "https://jobs.ashbyhq.com/{}"}
+              "lever": "https://jobs.lever.co/{}", "ashby": "https://jobs.ashbyhq.com/{}",
+              "sf": "https://{}", "tt": "https://{}.teamtailor.com/jobs", "ts": "https://{}"}
 
     def __init__(self):
         self._boards = {}      # identifiant -> (expiration, offres)
@@ -1297,13 +1449,135 @@ class CareerPages(Source):
                 remote=fold(j.get("workplaceType")) == "remote", hybrid=fold(j.get("workplaceType")) == "hybrid"))
         return out
 
+    WD_FRANCE = "54c5b6971ffb4bf0b116fe7651ec789a"      # identifiant de la France, le meme chez tous les employeurs Workday
+
+    @classmethod
+    def workday(cls, name, key):
+        """Stagiaires et apprentis en France d'un espace carrieres Workday (key = "ag.wd3/Airbus").
+        Seulement des sites dont le robots.txt autorise la lecture : le verifier avant d'en ajouter un."""
+        tenant, (host, site) = key.split(".")[0], key.split("/")
+
+        def ask(facets, offset=0, limit=20):
+            return http_json(f"https://{host}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs", method="POST", ttl=0, name=name,
+                             json_body={"appliedFacets": facets, "limit": limit, "offset": offset, "searchText": ""})[2] or {}
+        country, kinds = "", {}         # nom du filtre "pays" ; (filtre, "Alternance" ou "Intern") -> valeurs a cocher
+        todo = list(ask({}, limit=1).get("facets") or [])
+        while todo:
+            f = todo.pop()
+            for v in f.get("values") or []:
+                label = fold(v.get("descriptor"))
+                if "values" in v:
+                    todo.append(v)
+                elif v.get("id") == cls.WD_FRANCE:
+                    country = f["facetParameter"]
+                elif "type" in fold(f.get("facetParameter")) and re.search(r"trainee|student|\bintern\b|apprent|\bstage|alternan", label):
+                    apprentice = re.search(r"apprent|alternan", label) and "intern" not in label
+                    kinds.setdefault((f["facetParameter"], "Alternance" if apprentice else "Intern"), []).append(v["id"])
+        out = []
+        if not country:                 # aucune offre en France en ce moment
+            return out
+        for (param, raw), ids in kinds.items():
+            offset, total = 0, 1
+            while offset < min(total, 400):
+                d = ask({country: [cls.WD_FRANCE], param: ids}, offset)
+                total = d.get("total") or total if offset == 0 else total
+                for j in d.get("jobPostings") or []:
+                    path, bullets = j.get("externalPath") or "", j.get("bulletFields") or [""]
+                    if not path:
+                        continue
+                    where = j.get("locationsText") or bullets[0]
+                    if re.match(r"\d+ ", where) or re.search(r"\d{4}", where):      # "3 Locations", reference de l'offre
+                        where = path.split("/")[2].replace("---", " - ").replace("-", " ")
+                    city = tidy_city(re.sub(r"^(france|fr)\s*[,-]\s*|\s+area$", "", where.split(" - ")[0].strip(), flags=re.I))
+                    posted = fold(j.get("postedOn"))
+                    age = 0 if "today" in posted else 1 if "yesterday" in posted else int((re.search(r"(\d+) days", posted) or [0, -1])[1])
+                    out.append(game_record(
+                        id=f"wd-{tenant}-{path.rsplit('_', 1)[-1].lower()}", title=j.get("title"), raw=raw, codes={"fr"}, place=city, city_fr=city,
+                        date=(datetime.now(timezone.utc) - timedelta(days=age)).isoformat() if age >= 0 else "",
+                        remote=fold(j.get("remoteType")) == "remote", hybrid=fold(j.get("remoteType")) == "hybrid",
+                        url=f"https://{host}.myworkdayjobs.com/{site}{path}", detail=("wd", key, path)))
+                offset += 20
+        return out
+
+    @staticmethod
+    def successfactors(name, key):
+        """Page de recherche publique d'un site carrieres SuccessFactors (key = nom du site), 25 offres par page.
+        Leurs flux RSS (/services/) sont interdits aux robots : ne pas les utiliser."""
+        out = {}
+        for word in ("stage", "alternance"):
+            start = 0
+            while start < 100:
+                page = http_text(f"https://{key}/search/?q={word}&locationsearch=FR&sortColumn=referencedate&sortDirection=desc&startrow={start}", ttl=0, name=name)
+                rows = re.findall(r'(?s)<tr class="data-row.*?</tr>', page)
+                for row in rows:
+                    a = re.search(r'(?s)<a href="(/job/[^"]+)"[^>]*>(.*?)</a>', row)
+                    where = [x.strip() for x in strip_html((re.search(r'(?s)class="jobLocation">(.*?)</span>', row) or ["", ""])[1]).split(",")]
+                    if not a or "FR" not in where:
+                        continue
+                    day = strip_html((re.search(r'(?s)class="jobDate[^>]*>(.*?)</span>', row) or ["", ""])[1])
+                    date = ""
+                    for form in ("%b %d, %Y", "%d %b %Y", "%d/%m/%Y"):
+                        try:
+                            date = datetime.strptime(day, form).strftime("%Y-%m-%d")
+                        except ValueError:
+                            pass
+                    city = tidy_city(where[0])
+                    url = f"https://{key}{html.unescape(html.unescape(a.group(1)))}"      # adresses echappees deux fois
+                    out[url] = game_record(
+                        id=f"sf-{key}-{url.rstrip('/').rsplit('/', 1)[-1]}", title=strip_html(a.group(2)), date=date, codes={"fr"},
+                        place=city, city_fr=city, url=url, detail=("sf", key, url))
+                start += 25
+                if len(rows) < 20:
+                    break
+        return list(out.values())
+
+    @staticmethod
+    def teamtailor(name, key):
+        out = []
+        for it in rss_items(http_text(f"https://{key}.teamtailor.com/jobs.rss", ttl=0, name=name), name):
+            tags = {}
+            for x in it.iter():            # <tt:city>, <tt:country>... quel que soit l'espace de noms
+                if x.text and "}" in x.tag:
+                    tags.setdefault(x.tag.split("}")[1], []).append(x.text.strip())
+            countries, cities = tags.get("country", []), tags.get("city", [])
+            fr = [c for c, land in zip(cities, countries) if countries_in(land) == {"fr"}] if len(cities) == len(countries) else []
+            link = it.findtext("link") or ""
+            remote = fold(it.findtext("remoteStatus"))
+            out.append(game_record(
+                id=f"tt-{key}-{link.rsplit('/', 1)[-1].split('-')[0]}", title=it.findtext("title"), date=rss_date(it),
+                dept=(tags.get("department") or [""])[0], codes=countries_in(*countries), place=" · ".join(dict.fromkeys(fr or cities)),
+                city_fr=fr[0] if fr else "", remote=remote == "fully", hybrid=remote == "hybrid", url=link, desc=strip_html(it.findtext("description"))))
+        return out
+
+    @staticmethod
+    def talentsoft(name, key):
+        """Flux RSS proposes par un site carrieres Talentsoft (key = "site?flux 1;flux 2" : voir sa page "Tous les flux RSS")."""
+        host, feeds = key.split("?", 1)
+        out = {}
+        for feed in feeds.split(";"):
+            for it in rss_items(http_text(f"https://{host}/handlers/offerRss.ashx?LCID=1036&{feed}", ttl=0, name=name), name):
+                cats, link = [" ".join((c.text or "").split()) for c in it.findall("category")], it.findtext("link") or ""
+                ref = re.search(r"idOffre=(\d+)", link)
+                city = tidy_city(cats[-1]) if len(cats) > 2 else ""
+                out[link] = game_record(
+                    id=f"ts-{host}-{ref.group(1) if ref else link}", title=re.sub(r"^\d{4}-\d+\s*-\s*", "", (it.findtext("title") or "").strip()),
+                    date=rss_date(it), raw=next((c for c in cats if ALT_RX.search(fold(c)) or STAGE_RX.search(fold(c))), ""),
+                    dept=cats[0] if len(cats) > 2 else "", codes={"fr"}, place=city, city_fr=city, url=link, desc=strip_html(it.findtext("description")))
+        return list(out.values())
+
+    def home_of(self, ats, key):
+        if ats == "wd":
+            return "https://" + key.replace("/", ".myworkdayjobs.com/")
+        return self.BOARDS[ats].format(key.split("?")[0])
+
     def _fetch(self, studio):
         name, ats, key = studio[:3]
-        load = {"sr": lambda n, k: self.smartrecruiters(n, k, self.SR_COUNTRY), "gh": self.greenhouse, "lever": self.lever, "ashby": self.ashby}[ats]
+        load = {"sr": lambda n, k: self.smartrecruiters(n, k, self.SR_COUNTRY), "gh": self.greenhouse, "lever": self.lever, "ashby": self.ashby,
+                "wd": self.workday, "sf": self.successfactors, "tt": self.teamtailor, "ts": self.talentsoft}[ats]
         try:
             recs, ttl = [r for r in load(name, key) if self.keep(r)], self.TTL
             for r in recs:
-                r["company"], r["home"] = name, self.BOARDS[ats].format(key)
+                r["company"], r["home"] = name, self.home_of(ats, key)
                 r["head"], r["body"] = f"{r['head']} {fold(name)}", f"{r['body']} {fold(name)}"
             self._errors.pop(key, None)
         except Exception as e:   # injoignable : on garde l'ancienne liste et on reessaie dans 5 minutes
@@ -1361,6 +1635,18 @@ class GameStudios(CareerPages):
 # --------------------------------------------------------------------------- pages carrieres des entreprises tech
 
 COMPANIES = [   # nom, outil de recrutement, identifiant public : elles recrutent toutes en France
+    ("Airbus", "wd", "ag.wd3/Airbus"), ("Renault Group", "wd", "alliancewd.wd3/renault-group-careers"), ("Valeo", "wd", "valeo.wd3/valeo_jobs"),
+    ("Air Liquide", "wd", "airliquidehr.wd3/AirLiquideExternalCareer"), ("Sanofi", "wd", "sanofi.wd3/SanofiCareers"),
+    ("Amadeus", "wd", "amadeus.wd502/jobs"), ("Michelin", "wd", "michelinhr.wd3/Michelin"), ("HP", "wd", "hp.wd5/ExternalCareerSite"),
+    ("Alstom", "sf", "jobsearch.alstom.com"), ("Atos", "sf", "jobs.atos.net"), ("Arkema", "sf", "jobs.arkema.com"),
+    ("CEA", "ts", "www.emploi.cea.fr?Rss_Contract=1292;Rss_Contract=579&Rss_Profile=1898;Rss_Contract=579&Rss_Profile=1909;"
+                  "Rss_Contract=579&Rss_Profile=1908;Rss_Contract=579"),
+    ("Matmut", "ts", "recrutement.matmut.fr?Rss_Contract=4536;Rss_Contract=4542"), ("MAIF", "ts", "recrutement.maif.fr?Rss_Contract=3599;Rss_Contract=3434"),
+    ("Almond", "tt", "almond"), ("GitGuardian", "tt", "gitguardian"), ("Stormshield", "tt", "stormshield"), ("Wallix", "tt", "wallix"),
+    ("Yousign", "tt", "yousign"), ("Deezer", "tt", "deezer"), ("PayFit", "tt", "payfit"), ("Converteo", "tt", "converteo"),
+    ("Adeo", "tt", "adeo"), ("Exotrail", "tt", "exotrail"), ("Ornikar", "tt", "ornikar"), ("Skello", "tt", "skello"),
+    ("Akeneo", "tt", "akeneo"), ("Shine", "tt", "shine"), ("Esker", "tt", "esker"), ("Leocare", "tt", "leocare"),
+    ("Implicity", "tt", "implicity"), ("Vidal", "tt", "vidal"), ("Batch", "tt", "batch"),
     ("Sopra Steria", "sr", "SopraSteria1"), ("Bosch", "sr", "BoschGroup"), ("Alten", "sr", "Alten"), ("Inetum", "sr", "Inetum2"),
     ("Devoteam", "sr", "Devoteam"), ("Talan", "sr", "Talan"), ("Scalian", "sr", "Scalian"), ("Assystem", "sr", "Assystem"),
     ("Artelia", "sr", "Artelia"), ("Octo Technology", "sr", "OCTOTechnology"), ("Advens", "sr", "Advens"), ("Meritis", "sr", "Meritis"),
@@ -1439,14 +1725,8 @@ class AFJV(Source):
 
     def records(self):
         text = http_text(self.URL, ttl=3600, name="AFJV")
-        if "<!DOCTYPE" in text or "<!ENTITY" in text:
-            raise ApiError("AFJV : flux inattendu.")
-        try:
-            items = ET.fromstring(text).findall(".//item")
-        except ET.ParseError as e:
-            raise ApiError("AFJV : flux illisible.") from e
         out = []
-        for it in items:
+        for it in rss_items(text, "AFJV"):
             title, desc = it.findtext("title") or "", it.findtext("description") or ""
             cats = [c.text or "" for c in it.findall("category")]
             raw = next((c for c in cats if fold(c) in self.CONTRACTS), "")
@@ -1458,13 +1738,9 @@ class AFJV(Source):
             dep = where if re.fullmatch(r"\d{2,3}|2[AB]", where) and where != "00" else ""
             company = desc.split(" recrute", 1)[0].strip() if " recrute" in desc else ""
             link = it.findtext("link") or ""
-            try:
-                date = parsedate_to_datetime(it.findtext("pubDate")).astimezone(timezone.utc).isoformat()
-            except (TypeError, ValueError):
-                date = ""
             out.append(game_record(
                 id=f"afjv-{link.rstrip('/').rsplit('/', 1)[-1]}", title=title, company=company or "Studio non communiqué",
-                date=date, raw=raw, dept=field, codes=codes, url=link, via="AFJV", dep=dep,
+                date=rss_date(it), raw=raw, dept=field, codes=codes, url=link, via="AFJV", dep=dep,
                 tech=fold(field) in self.TECH or bool(re.search(r"technical artist|tech art|artiste technique", fold(title))),
                 city_fr=city if codes == {"fr"} and not remote else "",
                 place="Télétravail" if remote else f"{city} ({dep})" if dep else ", ".join(x for x in (city, where) if x),
@@ -1478,4 +1754,4 @@ class AFJV(Source):
 
 # Ordre = priorite pour le dedoublonnage (la 1re source qui a l'offre la garde).
 SOURCES = [FranceTravail(), LaBonneAlternance(), TechCompanies(), Adzuna("fr"), Jooble("fr"),
-           Adzuna("intl"), Jooble("intl"), Arbeitnow(), Remotive(), GameStudios(), AFJV()]
+           Adzuna("intl"), Jooble("intl"), Arbeitnow(), Himalayas(), Remotive(), Jobicy(), GameStudios(), AFJV()]

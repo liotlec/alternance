@@ -2,7 +2,7 @@
 
 Moteur de recherche d'alternances au design moderne : thème sombre ou clair (selon ton système, ou bouton en haut à droite),
 liste d'offres et **panneau de détail** côte à côte sur ordinateur, détail en feuille coulissante sur mobile.
-Il **regroupe les offres de 9 sources** en une seule recherche :
+Il **regroupe les offres de 11 sources** en une seule recherche :
 
 - recherche par **mots-clés**, **ville / code postal** (autocomplétion) et **rayon** (de 10 à 500 km, ou **toute la France** avec les offres les plus proches en premier), bouton **« Autour de moi »** ;
 - **uniquement les métiers de sortie de 42** : chaque offre, quelle que soit la source, doit avoir un titre de métier 42
@@ -55,10 +55,12 @@ Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses ma
 |---|---|---|---|
 | **France Travail** | France | `FT_CLIENT_ID` + `FT_CLIENT_SECRET` ([francetravail.io](https://francetravail.io)) | Offres d'apprentissage et de contrats pro, souvent avec **téléphone / mail** |
 | **La bonne alternance** | France | `LBA_API_KEY` ([api.apprentissage.beta.gouv.fr](https://api.apprentissage.beta.gouv.fr/compte/profil)) | Offres d'alternance de plusieurs partenaires, plus des **entreprises qui recrutent en candidature spontanée** |
-| **Entreprises** | France | aucune | Alternances et stages publiés par 85 employeurs tech sur leur page carrières (Sopra Steria, Talan, Devoteam, Theodo, Datadog…) |
+| **Entreprises** | France | aucune | Alternances et stages publiés par 118 employeurs sur leur page carrières : grands groupes (Airbus, Renault, Valeo, Alstom, Air Liquide, Sanofi…), recherche (CEA), numérique et cyber (Sopra Steria, Atos, Amadeus, Almond, Datadog…) |
 | **Adzuna** | France + 13 pays | `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` ([developer.adzuna.com](https://developer.adzuna.com)) | Agrégateur de nombreux sites d'emploi |
 | **Jooble** | France + pays avec une clé | `JOOBLE_KEY_FR`, `JOOBLE_KEY_DE`… (une clé par pays) | Autre grand agrégateur |
-| **Arbeitnow** | Allemagne + télétravail | aucune | Werkstudent, Praktikum, Ausbildung… |
+| **Arbeitnow** | Allemagne surtout, Europe + télétravail | aucune | Werkstudent, Praktikum, Ausbildung… |
+| **Himalayas** | 15 pays + télétravail | aucune | Stages et postes débutants à distance, pays par pays |
+| **Jobicy** | Télétravail | aucune | Une centaine d'offres à distance, surtout visibles avec « Tous postes » |
 | **Remotive** | Télétravail | aucune | Offres 100 % à distance (seulement une dizaine dans l'API gratuite) |
 | **Studios** | Jeu vidéo | aucune | Offres publiées par 23 studios sur leur page carrières (SmartRecruiters, Greenhouse, Lever, Ashby) |
 | **AFJV** | Jeu vidéo | aucune | Site d'emploi du jeu vidéo : studios français et belges, beaucoup de **stages** |
@@ -73,10 +75,13 @@ Si une source tombe en panne, les autres continuent : elle apparaît alors en ro
 
 - **La bonne alternance :** usage gratuit pour les candidats uniquement, et la clé ne doit jamais être partagée.
 - **Remotive :** citer Remotive, renvoyer vers l'offre sur Remotive, et ne pas dépasser environ 4 appels par jour. L'appli télécharge la liste une fois toutes les 6 h.
+- **Himalayas :** garder le lien vers l'annonce tel quel, citer Himalayas, et ne pas transmettre ses offres à un autre site d'emploi. Sans clé, le nombre d'appels est vite limité : les réponses sont gardées 6 h.
+- **Jobicy :** citer Jobicy et renvoyer vers l'annonce sur Jobicy.
 - **Jooble :** 100 requêtes par jour et par clé. Les résultats sont mis en cache 15 min.
 - **Arbeitnow :** mettre un lien vers le site (présent en pied de page et sur chaque offre).
 - **AFJV :** l'appli lit son flux RSS public, au plus une fois par heure, pour ton usage personnel. Ses [conditions d'utilisation](https://afjv.com/a_propos.php) interdisent de réutiliser ses contenus sans autorisation, notamment sur un autre site : demande-la avant toute mise en ligne, ou retire `AFJV()` de la liste `SOURCES`.
 - **Studios et entreprises :** leurs listes d'offres sont publiques. L'appli les lit au plus une fois par heure (studios) ou toutes les 6 h (entreprises) et renvoie toujours vers l'annonce d'origine.
+  Avant d'ajouter un site `wd` ou `sf`, ouvre son `/robots.txt` : si la page des offres y est interdite, ne l'ajoute pas. C'est le cas de Thales, Kering et Criteo, volontairement absents.
 
 ### Ajouter un studio ou une entreprise
 
@@ -89,6 +94,10 @@ L'outil et l'identifiant se lisent dans l'adresse de la page carrières du studi
 | `boards.greenhouse.io/riotgames` ou `job-boards.greenhouse.io/riotgames` | `gh` | `riotgames` |
 | `jobs.lever.co/larian` | `lever` | `larian` |
 | `jobs.ashbyhq.com/voodoo` | `ashby` | `voodoo` |
+| `almond.teamtailor.com` (parfois caché derrière une adresse comme `careers.almond.eu`) | `tt` | `almond` |
+| `ag.wd3.myworkdayjobs.com/Airbus` | `wd` | `ag.wd3/Airbus` |
+| `jobs.atos.net/search/` (SuccessFactors) | `sf` | `jobs.atos.net` |
+| `www.emploi.cea.fr` (Talentsoft, avec une page « Tous les flux RSS ») | `ts` | `www.emploi.cea.fr?Rss_Contract=579` (site, puis flux séparés par `;`) |
 
 ### Grands rayons
 
