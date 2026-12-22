@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c3aed"/><stop offset=".5" stop-color="#4f46e5"/><stop offset="1" stop-color="#0ea5e9"/></linearGradient></defs>
+<rect width="64" height="64" rx="18" fill="url(#g)"/>
+<g fill="#f5f3ff"><circle cx="14.500" cy="18" r="10.500"/><circle cx="49.500" cy="18" r="10.500"/></g>
+<g fill="#fda4c8"><circle cx="14.500" cy="18" r="5.800"/><circle cx="49.500" cy="18" r="5.800"/></g>
+<path d="M32 11c12.500 0 20.500 7.500 20.500 17 0 8-5.500 12-9.800 18-3 4.200-6.200 7.500-10.700 7.500S24.300 50.200 21.300 46c-4.300-6-9.800-10-9.800-18 0-9.500 8-17 20.500-17Z" fill="#f5f3ff"/>
+<g fill="#fff" stroke="#1e1b4b" stroke-width="3.600"><circle cx="22.300" cy="28.500" r="7.600"/><circle cx="41.700" cy="28.500" r="7.600"/></g>
+<path d="M29.900 27.500h4.200" stroke="#1e1b4b" stroke-width="3.600"/>
+<g fill="#1e1b4b"><circle cx="22.800" cy="29" r="3.400"/><circle cx="41.200" cy="29" r="3.400"/></g>
+<path d="M26.500 44c0-2.600 2.500-3.800 5.500-3.800s5.500 1.200 5.500 3.800-3.300 5.200-5.500 5.200-5.500-2.600-5.500-5.200Z" fill="#f472b6"/>
+</svg>

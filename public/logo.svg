@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<title>liotlec alternative</title>
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c3aed"/><stop offset=".5" stop-color="#4f46e5"/><stop offset="1" stop-color="#0ea5e9"/></linearGradient></defs>
+<rect width="64" height="64" rx="18" fill="url(#g)"/>
+<path d="M50 56.500c6.500.3 8.600-4.700 5.800-8.300s-1.200-7.300 2-6.900" fill="none" stroke="#fda4c8" stroke-width="2.500" stroke-linecap="round"/>
+<g fill="#f5f3ff"><circle cx="17.800" cy="17.500" r="8.600"/><circle cx="46.200" cy="17.500" r="8.600"/></g>
+<g fill="#fda4c8"><circle cx="17.800" cy="17.500" r="5"/><circle cx="46.200" cy="17.500" r="5"/></g>
+<path d="M20 35.300 10.500 33.600M20.500 38.300l-9.300 1.500M44 35.300l9.500-1.700M43.500 38.300l9.300 1.500" stroke="#ddd6fe" stroke-width="1.300" stroke-linecap="round"/>
+<path d="M32 11.500c9.800 0 16 6 16 13.600 0 6.200-4.200 9.300-7.600 13.900-2.300 3.200-4.900 5.500-8.400 5.500s-6.100-2.300-8.400-5.500C20.200 34.400 16 31.300 16 25.100c0-7.600 6.200-13.600 16-13.600Z" fill="#f5f3ff"/>
+<g fill="#fff" stroke="#1e1b4b" stroke-width="2.100"><circle cx="25" cy="25" r="5.700"/><circle cx="39" cy="25" r="5.700"/></g>
+<path d="M30.600 24.200c.9-.7 1.900-.7 2.800 0" fill="none" stroke="#1e1b4b" stroke-width="2.100" stroke-linecap="round"/>
+<g fill="#1e1b4b"><circle cx="25.200" cy="25.500" r="2.600"/><circle cx="38.800" cy="25.500" r="2.600"/></g>
+<g fill="#fff"><circle cx="26.100" cy="24.500" r=".9"/><circle cx="39.700" cy="24.500" r=".9"/></g>
+<path d="M29.300 41h5.400v2.700a1.100 1.100 0 0 1-1.100 1.100h-3.200a1.100 1.100 0 0 1-1.100-1.100Z" fill="#fff" stroke="#c4b5fd" stroke-width=".7"/><path d="M32 41v3.700" stroke="#c4b5fd" stroke-width=".7"/>
+<path d="M28.700 36.200c0-1.500 1.500-2.200 3.300-2.200s3.300.7 3.300 2.200-2 3-3.300 3-3.300-1.500-3.300-3Z" fill="#f472b6"/>
+<path d="M32 39.200c0 1.500-1.300 2.300-2.900 2.100M32 39.200c0 1.500 1.300 2.300 2.900 2.100" fill="none" stroke="#1e1b4b" stroke-width="1" stroke-linecap="round"/>
+<rect x="14" y="44.500" width="36" height="13" rx="3.200" fill="#1e1b4b"/>
+<path d="M10 57.500h44" stroke="#c7d2fe" stroke-width="2.400" stroke-linecap="round"/>
+<path d="m27 47.700-3.300 3.200 3.300 3.200M37 47.700l3.300 3.200-3.300 3.200M33.300 47.200l-2.600 7.400" fill="none" stroke="#67e8f9" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round"/>
+<g fill="#fda4c8"><rect x="16.500" y="42.800" width="5.600" height="4" rx="2"/><rect x="41.900" y="42.800" width="5.600" height="4" rx="2"/></g>
+</svg>

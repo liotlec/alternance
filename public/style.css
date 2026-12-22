@@ -200,12 +200,7 @@ body.is-results .hero, body.is-results .my-search, body.is-results .domains, bod
   justify-self: start; display: inline-flex; align-items: center; gap: 11px;
   text-decoration: none; border-radius: 12px; view-transition-name: brand;
 }
-.brand-mark {
-  width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center;
-  background: var(--grad-btn); color: #fff;
-  font-family: var(--font-display); font-weight: 800; font-size: 15px; letter-spacing: -.04em;
-  box-shadow: 0 8px 22px -8px rgba(124, 58, 237, .85), inset 0 1px 0 rgba(255, 255, 255, .35);
-}
+.brand-mark { flex: none; width: 42px; height: 42px; border-radius: 12px; box-shadow: 0 8px 22px -8px rgba(124, 58, 237, .85); }
 .brand-name { font-family: var(--font-display); font-weight: 700; font-size: 17px; letter-spacing: -.025em; white-space: nowrap; }
 .brand-name em { font-style: normal; font-weight: 500; color: var(--text-2); }
 

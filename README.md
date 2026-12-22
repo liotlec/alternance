@@ -1,3 +1,5 @@
+<img src="public/logo.svg" width="120" alt="Logo : un petit rat programmeur à lunettes derrière son ordinateur">
+
 # liotlec alternative : trouve ton alternance
 
 Moteur de recherche d'alternances au design moderne : thème sombre ou clair (selon ton système, ou bouton en haut à droite),
@@ -145,6 +147,7 @@ public/index.html           page
 public/style.css            design (clair / sombre, responsive)
 public/app.js               recherche, autocomplétion, filtres, favoris, panneau de détail, rendu
 public/track.js             suivi des candidatures et nouvelles offres
+public/logo.svg, logo.png    logo (icone.svg : version simplifiée pour l'onglet)
 public/translate.js         traduction des descriptions étrangères
 public/vendor/bergamot/     moteur de traduction de Mozilla, copié sans modification
 public/account.js           fenêtre « Mon compte »
