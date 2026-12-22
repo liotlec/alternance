@@ -18,6 +18,8 @@ Il **regroupe les offres de 11 sources** en une seule recherche :
   et le nombre d'offres par type : alternance, + stages, tous postes ;
 - source indiquée (**« via … »**) dans le détail de chaque offre, puces pour **masquer / afficher une source**, tri **plus récentes / plus proches** ;
 - **doublons supprimés** entre sources, **favoris** (étoile), filtre **« Avec contact »**, URL partageable ;
+- **suivi de candidatures** : « J'ai postulé » dans le détail d'une offre, puis les étapes (envoyée, relancée, entretien, réponse), tes notes, et un **rappel de relance au bout de 10 jours** avec un message déjà rédigé ;
+- badge **« Nouveau »** et filtre « Nouvelles » sur les offres apparues depuis ta dernière visite ;
 - **compte** (facultatif) : profil, **CV en PDF**, recherche enregistrée à relancer en un clic, favoris, et messages de candidature complétés avec tes infos ;
 - raccourcis clavier : <kbd>/</kbd> pour chercher, <kbd>J</kbd> / <kbd>K</kbd> pour passer d'une offre à l'autre, <kbd>Échap</kbd> pour fermer.
 
@@ -44,10 +46,16 @@ Le bouton en haut à droite permet de créer un compte. L'appli marche aussi san
 - **Chacun son PC, chacun ses comptes.** Un compte créé sur un PC n'existe pas sur un autre. Pour changer de PC, copie le dossier `data/`.
 - **Sécurité :** les mots de passe ne sont gardés que sous forme d'empreinte (scrypt), la session dure 30 jours, et 5 essais ratés bloquent la connexion une minute. Le fichier n'est pas chiffré : une personne qui utilise ta session Windows peut lire ton profil et ton CV.
 - **CV :** un PDF de 5 Mo au maximum. Un lien mail ne peut pas joindre un fichier tout seul : télécharge ton CV depuis « Mon dossier », dans le détail d'une offre, puis joins-le.
+- **Suivi et favoris :** sans compte, ils restent dans ton navigateur. À la connexion, ils rejoignent ton compte.
 - **Mot de passe oublié :** `python accounts.py mot-de-passe ton@adresse.fr` dans ce dossier.
-- **Supprimer un compte** (onglet « Compte ») efface aussi son profil, son CV et ses favoris.
+- **Supprimer un compte** (onglet « Compte ») efface aussi son profil, son CV, ses favoris et son suivi.
 
 Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses mail et des mentions RGPD : le serveur actuel n'écoute que sur ton PC.
+
+## Suivi et nouvelles offres
+
+- **Rappels :** ils s'affichent dans l'appli (pastille rouge en haut, et accueil), pas en notification. Ils comptent 10 jours depuis l'envoi ou la dernière relance : `REMIND` dans `track.js`.
+- **« Nouveau »** veut dire : publiée récemment et jamais affichée dans ce navigateur avant cette visite. Une nouvelle visite commence après 2 h sans recherche. Rien n'est nouveau à la toute première visite.
 
 ## Les sources
 
@@ -122,11 +130,12 @@ Pour Jooble, l'adresse à utiliser pour chaque pays (`fr.jooble.org`…) n'est p
 ```
 server.py                   serveur HTTP + agrégation des sources (en parallèle, dédoublonnage)
 sources.py                  une classe par source + référentiels (domaines, pays, mots-clés)
-accounts.py                 comptes : inscription, connexion, profil, CV, favoris (SQLite)
+accounts.py                 comptes : inscription, connexion, profil, CV, favoris, suivi (SQLite)
 data/                       données des comptes, créé tout seul, jamais publié
 public/index.html           page
 public/style.css            design (clair / sombre, responsive)
 public/app.js               recherche, autocomplétion, filtres, favoris, panneau de détail, rendu
+public/track.js             suivi des candidatures et nouvelles offres
 public/account.js           fenêtre « Mon compte »
 ```
 
@@ -141,7 +150,7 @@ Pour ajouter une source, crée une classe dans `sources.py` qui hérite de `Sour
 
 ## Feuille de route
 
-Déjà fait : les comptes, avec profil, préférences et CV préenregistré. Prévu plus tard, pas encore commencé :
+Déjà fait : les comptes, avec profil, préférences et CV préenregistré, et le suivi des candidatures. Prévu plus tard, pas encore commencé :
 
 1. **App mobile avec notifications** à chaque nouvelle offre. Il faudra un serveur en ligne qui surveille les offres même quand le PC est éteint, donc relire les règles des sources avant.
 2. **Lettre de motivation préparée par IA** à partir du CV et de l'annonce, sans inventer d'expérience.
@@ -150,5 +159,5 @@ Déjà fait : les comptes, avec profil, préférences et CV préenregistré. Pr�
 Autres idées :
 
 - Une carte (Leaflet + OpenStreetMap) à côté des résultats.
-- Un suivi de candidatures (envoyée → relancée → entretien) et des alertes mail sur les nouvelles offres.
+- Des alertes mail sur les nouvelles offres et les relances à faire.
 - Un déploiement gratuit (Render, Fly.io…) pour l'utiliser depuis ton téléphone. Avant de mettre l'appli en ligne, relis les règles de chaque source ci-dessus, surtout celles de l'AFJV et de La bonne alternance.

@@ -7,7 +7,7 @@ liotlec alternative - serveur de recherche d'alternances (multi-sources).
   jeu video l'AFJV et les pages carrieres des studios), fusionne et dedoublonne les offres.
   Aucune offre fictive : sans source configuree pour une recherche, la reponse est vide
   et indique quelles cles ajouter ("missing").
-- /api/account : comptes (profil, preferences, CV, favoris), voir accounts.py.
+- /api/account : comptes (profil, preferences, CV, favoris, suivi), voir accounts.py.
 - Aucune dependance : Python 3.8+ suffit.
 
 Lancement :  python server.py   puis http://localhost:8000

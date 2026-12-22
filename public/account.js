@@ -65,7 +65,7 @@
     const reg = authMode === "register";
     return `<span class="dialog-ic">${icon("user")}</span>
       <h2 id="account-title">${reg ? "Crée ton compte" : "Content de te revoir"}</h2>
-      <p class="dialog-lede">${reg ? "Ton profil, ton CV et ta recherche, prêts pour chaque candidature." : "Retrouve ton profil, ton CV et tes favoris."}</p>
+      <p class="dialog-lede">${reg ? "Ton profil, ton CV et ta recherche, prêts pour chaque candidature." : "Retrouve ton profil, ton CV, tes favoris et ton suivi."}</p>
       <div class="seg acc-seg" role="group" aria-label="Compte">
         <button type="button" data-auth="register" class="${reg ? "on" : ""}">Créer un compte</button>
         <button type="button" data-auth="login" class="${reg ? "" : "on"}">Se connecter</button>
@@ -232,7 +232,7 @@
       <section class="acc-block"><h3>Mot de passe</h3><form class="f-grid" data-form="password">
         <input type="email" class="vh" value="${esc(me.user.email)}" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
         ${password("current", "Actuel", "current-password", false)}${password("password", "Nouveau", "new-password", false)}${submit("Changer le mot de passe", "key")}</form></section>
-      <section class="acc-block"><h3>Supprimer le compte</h3><p class="d-note">Ton profil, ton CV et tes favoris seront effacés de ce PC, sans retour en arrière.</p><form class="f-grid" data-form="delete">
+      <section class="acc-block"><h3>Supprimer le compte</h3><p class="d-note">Ton profil, ton CV, tes favoris et ton suivi de candidatures seront effacés de ce PC, sans retour en arrière.</p><form class="f-grid" data-form="delete">
         ${password("current", "Mot de passe actuel", "current-password")}
         <div class="f-foot wide"><button class="btn danger" data-confirm="delete">Supprimer mon compte</button><p class="f-msg" role="status"></p></div></form></section>
       <button type="button" class="btn acc-out" data-logout>${icon("logout")}Me déconnecter</button>`;
@@ -351,6 +351,7 @@
 
   /* ================================================================ favoris du compte */
   window.liotlec.saveFavs = (change) => api("POST", "/favs", change);
+  window.liotlec.saveTrack = (change) => api("POST", "/track", change);      // suivi des candidatures
 
   async function load() {
     try { apply(await api("GET")); problem = ""; } catch (err) { problem = err.message; }

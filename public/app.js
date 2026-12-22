@@ -63,7 +63,9 @@
 
   const state = {
     q: "", loc: null, distance: 30, domain: "", contrat: "apprentissage",
-    contactOnly: false, favOnly: false, published: false,   // published : sans les entreprises a contacter
+    contactOnly: false, published: false, newOnly: false,
+    mine: "", trackFilter: "",               // mine : "favs" (favoris) ou "track" (suivi) a la place des resultats
+      // published : sans les entreprises a contacter
     page: 0, offers: [], total: 0, spont: 0, partial: false, hasMore: false, elapsed: 0,
     scope: "fr", country: "de", city: "", cityFor: "", kind: "stage",
     zone: "fr", zones: {}, gkind: "stage", gkinds: {},   // espace jeu video (gkinds : nombre d'offres par type)
@@ -213,7 +215,8 @@
     b.textContent = favs.size;
     b.hidden = !favs.size;
   }
-  const findOffer = (id) => state.offers.find((o) => o.id === id) || favs.get(id);
+  const isFavs = () => state.mine === "favs", isTrack = () => state.mine === "track";
+  const findOffer = (id) => state.offers.find((o) => o.id === id) || favs.get(id) || track.offer(id);
   function toggleFav(id) {
     const o = findOffer(id);
     if (!o) return;
@@ -246,12 +249,32 @@
           .catch((err) => toast(err.message, "info"));
       }
     } else favs = browserFavs();
+    track.setAccount(acc, arriving);
     saveFavs();
+    syncTrack();
     renderMySearch();
-    if (isResults() && (state.favOnly || state.offers.length)) renderResults();   // pas pendant un premier chargement
+    if (isResults() && (state.mine || state.offers.length)) renderResults();   // pas pendant un premier chargement
     refreshDetail();
   }
-  const syncFav = () => $("#fav-only").setAttribute("aria-pressed", String(state.favOnly));
+  const syncMine = () => {
+    $("#fav-only").setAttribute("aria-pressed", String(isFavs()));
+    $("#track-only").setAttribute("aria-pressed", String(isTrack()));
+  };
+
+  /* ================================================================ suivi des candidatures, nouvelles offres (voir track.js) */
+  const news = window.liotlecNews();
+  const track = window.liotlecTrack({
+    icon, esc, toast,
+    changed() { syncTrack(); renderMySearch(); if (isResults()) renderResults(); refreshDetail(); },
+    followUp: (o, t) => { const m = followUpMessage(o, t); return { ...m, href: o.contact?.email ? mailLink(o, m) : "" }; },
+  });
+  function syncTrack() {
+    const due = track.count("due"), b = $("#track-count"), label = `Mon suivi de candidatures${due ? ` : ${due} à relancer` : ""}`;
+    b.textContent = due;
+    b.hidden = !due;
+    $("#track-only").title = label;
+    $("#track-only").setAttribute("aria-label", label);
+  }
 
   /* ================================================================ communes (geo.api.gouv.fr) */
   const GEO = "https://geo.api.gouv.fr/communes";
@@ -391,7 +414,8 @@
     $("#published-only").setAttribute("aria-pressed", String(state.published));
   };
   // les studios ne publient pas de contact direct : ce filtre n'existe pas dans l'espace jeu video
-  const contactFilter = () => state.contactOnly && (state.favOnly || !isGame());
+  const contactFilter = () => state.contactOnly && !isTrack() && (isFavs() || !isGame());
+  const newFilter = () => state.newOnly && !state.mine;
   $$("[data-contrat]").forEach((b) => b.addEventListener("click", () => {
     if (state.contrat === b.dataset.contrat) return;
     state.contrat = b.dataset.contrat; syncContrat(); runSearch();
@@ -414,24 +438,32 @@
   $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; renderResults(); });
   $("#contact-only").addEventListener("click", () => { state.contactOnly = !state.contactOnly; syncToggles(); renderResults(); });
   $("#published-only").addEventListener("click", () => { state.published = !state.published; syncToggles(); runSearch(); });
+  $("#new-only").addEventListener("click", () => { state.newOnly = !state.newOnly; renderResults(); });
   $("#source-chips").addEventListener("click", (e) => {
+    const step = e.target.closest("[data-track-filter]");
+    if (step) { state.trackFilter = step.dataset.trackFilter; state.selectedId = null; return renderResults(); }
     const b = e.target.closest("[data-source]");
     if (!b) return;
     const id = b.dataset.source;
     if (state.hiddenSources.has(id)) state.hiddenSources.delete(id); else state.hiddenSources.add(id);
     renderResults();
   });
-  $("#fav-only").addEventListener("click", () => {
-    state.favOnly = !state.favOnly;
-    syncFav();
+  // affiche les favoris ou le suivi a la place des resultats ; un deuxieme clic revient a la recherche
+  function openMine(kind, filter = "") {
+    state.mine = state.mine === kind && !filter ? "" : kind;
+    state.trackFilter = filter;
+    syncMine();
+    closeSheet({ silent: true });
     state.selectedId = null;
     state.animateFrom = 0;
-    if (!state.favOnly && !state.searched) { goHome(); return; }
+    if (!state.mine && !state.searched) { goHome(); return; }
     setMode(true);
     window.scrollTo({ top: 0, behavior: "instant" });
-    document.title = `${state.favOnly ? "Mes favoris" : contextLabel()} · liotlec alternative`;
+    document.title = `${isFavs() ? "Mes favoris" : isTrack() ? "Mon suivi" : contextLabel()} · liotlec alternative`;
     renderResults();
-  });
+  }
+  $("#fav-only").addEventListener("click", () => openMine("favs"));
+  $("#track-only").addEventListener("click", () => openMine("track"));
 
   /* ================================================================ espaces : France / International / Jeu vidéo */
   const SCOPES = {   // espace -> exemple affiche dans le champ de recherche
@@ -530,8 +562,8 @@
     if (!results) closeSheet({ silent: true });
   }
   function goHome() {
-    state.favOnly = false;
-    syncFav();
+    state.mine = "";
+    syncMine();
     if (location.search) history.pushState(null, "", "/");
     setMode(false);
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -571,8 +603,8 @@
     $("#distance").closest("label").hidden = !state.loc;
     $("#sort").closest("label").hidden = !state.loc;
     if (!state.loc) { state.sort = "date"; $("#sort").value = "date"; }
-    if (!append) { state.page = 0; state.offers = []; state.selectedId = null; state.hiddenSources.clear(); }
-    if (state.favOnly) { state.favOnly = false; syncFav(); }
+    if (!append) { state.page = 0; state.offers = []; state.selectedId = null; state.hiddenSources.clear(); state.newOnly = false; }
+    if (state.mine) { state.mine = ""; syncMine(); }
     state.searched = true;
     setMode(true, animate);
     if (!append) window.scrollTo({ top: 0, behavior: "instant" });
@@ -615,6 +647,7 @@
       } else {
         state.offers = data.offers || [];
       }
+      news.mark(data.offers || []);
       state.lastSources = data.sources || [];
       state.missing = data.missing || [];
       state.gkinds = data.kinds || {};
@@ -721,7 +754,7 @@
     if (ignorePop) { ignorePop = false; return; }
     if ($("#detail").classList.contains("open")) { closeSheet({ silent: true }); return; }   // "retour" ferme la feuille
     if (readUrl()) runSearch({ push: false });
-    else { state.favOnly = false; syncFav(); setMode(false); document.title = DEFAULT_TITLE; }
+    else { state.mine = ""; syncMine(); setMode(false); document.title = DEFAULT_TITLE; }
   });
 
   /* ================================================================ recherche enregistree dans le compte */
@@ -751,8 +784,15 @@
       el.innerHTML = `<button type="button" class="chip-btn" id="run-mine">${icon("sparkle")}<b>Ma recherche</b><span>${esc(parts.filter(Boolean).join(" · "))}</span></button>
         <button type="button" class="link-btn" data-open-account="search">Modifier</button>`;
     }
+    const due = track.count("due"), coming = track.coming();
+    const chip = (filter, ic, n, text) => (n ? `<button type="button" class="chip-btn todo-chip" data-open-track="${filter}">${icon(ic)}<b>${n} ${text}</b></button>` : "");
+    el.insertAdjacentHTML("beforeend", chip("due", "bell", due, due > 1 ? "candidatures à relancer" : "candidature à relancer") + chip("interview", "calendar", coming, coming > 1 ? "entretiens à venir" : "entretien à venir"));
   }
-  $("#my-search").addEventListener("click", (e) => { if (e.target.closest("#run-mine")) searchWith(account.prefs); });
+  $("#my-search").addEventListener("click", (e) => {
+    if (e.target.closest("#run-mine")) searchWith(account.prefs);
+    const mine = e.target.closest("[data-open-track]");
+    if (mine) openMine("track", mine.dataset.openTrack);
+  });
 
   /* ================================================================ rendu de la liste */
   function contextLabel() {
@@ -767,9 +807,11 @@
   }
 
   function visibleList() {
-    let list = state.favOnly ? [...favs.values()] : state.offers.filter((o) => !state.hiddenSources.has(o.source));
+    if (isTrack()) return track.list(state.trackFilter).map((t) => t.offer);
+    let list = isFavs() ? [...favs.values()] : state.offers.filter((o) => !state.hiddenSources.has(o.source));
+    if (newFilter()) list = list.filter(news.isNew);
     if (contactFilter()) list = list.filter(hasContact);
-    if (!inFrance() || state.favOnly) return list;
+    if (!inFrance() || isFavs()) return list;
     const order = state.sort === "distance"
       ? (a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9)
       : (a, b) => (b.date || "").localeCompare(a.date || "");
@@ -792,10 +834,18 @@
 
   function renderHead(list, animate) {
     const countEl = $("#count");
-    if (state.favOnly) {
+    if (isFavs()) {
       countUp(countEl, list.length, false);
       $("#count-label").textContent = list.length > 1 ? "favoris" : "favori";
       $("#stats").textContent = "Enregistrés sur cet ordinateur";
+      return;
+    }
+    if (isTrack()) {
+      countUp(countEl, list.length, false);
+      $("#count-label").textContent = list.length > 1 ? "candidatures" : "candidature";
+      const due = track.count("due"), coming = track.coming();
+      $("#stats").textContent = [due && `${due} à relancer`, coming && `${coming} entretien${coming > 1 ? "s" : ""} à venir`,
+        track.inAccount() ? "Enregistrées dans ton compte" : "Enregistrées sur cet ordinateur"].filter(Boolean).join(" · ");
       return;
     }
     countUp(countEl, state.total, animate);
@@ -804,7 +854,7 @@
     if (state.spont) parts.unshift(`+ ${fmtInt(state.spont)} entreprise${state.spont > 1 ? "s" : ""} à contacter`);
     if (state.partial) parts.push("chargement en cours, relance dans une minute pour tout voir");
     if (state.lastSources.length) parts.push(`${Math.max(state.elapsed || 0, 0.01).toFixed(2).replace(".", ",")} s`);
-    if (contactFilter() || state.hiddenSources.size) {
+    if (contactFilter() || newFilter() || state.hiddenSources.size) {
       parts.push(`${list.length} affichée${list.length > 1 ? "s" : ""} sur ${state.offers.length} chargée${state.offers.length > 1 ? "s" : ""}`);
     }
     $("#stats").textContent = parts.join(" · ");
@@ -812,7 +862,14 @@
 
   function renderSourceChips() {
     const el = $("#source-chips");
-    if (state.favOnly || state.error) { el.innerHTML = ""; return; }
+    el.setAttribute("aria-label", isTrack() ? "Étapes" : "Sources");
+    if (isTrack()) {
+      el.innerHTML = !track.size() ? "" : track.FILTERS.map(([k, label]) => [k, label, track.count(k)])
+        .filter(([k, , n]) => n || k === state.trackFilter || !["", "due"].includes(k))
+        .map(([k, label, n]) => `<button type="button" class="src step-chip${k === "due" ? " due" : ""}" data-track-filter="${k}" aria-pressed="${k === state.trackFilter}"><span class="lbl">${label}</span><span class="n">${n}</span></button>`).join("");
+      return;
+    }
+    if (isFavs() || state.error) { el.innerHTML = ""; return; }
     const chips = state.lastSources.map((s) => {
       if (s.error) return `<span class="src err" title="${esc(s.error)}"><span class="dot err"></span>${esc(s.label)} · indisponible</span>`;
       const off = state.hiddenSources.has(s.id);
@@ -831,7 +888,9 @@
     const isFav = favs.has(o.id);
     const spont = isSpont(o);
     const enter = i >= state.animateFrom;
+    const step = track.tagHtml(o.id);
     const tags = [
+      step, news.isNew(o) && !step && !state.mine ? `<span class="tag tag-new" title="Apparue depuis ta dernière visite"><span>Nouveau</span></span>` : "",
       spont ? `<span class="tag tag-spont">${icon("send")}<span>Candidature spontanée</span></span>`
         : o.contract ? `<span class="tag" title="${esc(o.contract)}"><span>${esc(shortContract(o.contract))}</span></span>` : "",
       o.distance != null ? `<span class="tag tag-dist">${icon("pin")}<span>${fmtKm(o.distance)}</span></span>` : "",
@@ -845,7 +904,7 @@
       <p class="card-sub">${sub}</p>
       <div class="card-tags">${tags}</div>
       <button type="button" class="fav-btn${isFav ? " on" : ""}" data-fav data-fav-id="${esc(o.id)}" aria-pressed="${isFav}" aria-label="Favori" title="${isFav ? "Retirer des favoris" : "Ajouter aux favoris"}">${icon("star")}</button>
-      <span class="card-date${isFresh(o.date) ? " fresh" : ""}"${isFresh(o.date) ? ' title="Publiée il y a moins de 3 jours"' : ""}>${esc(relDate(o.date))}</span>
+      ${isTrack() ? `<span class="card-date">${esc(track.whenHtml(o.id))}</span>` : `<span class="card-date${isFresh(o.date) ? " fresh" : ""}"${isFresh(o.date) ? ' title="Publiée il y a moins de 3 jours"' : ""}>${esc(relDate(o.date))}</span>`}
       ${NO_CONTACT.has(o.source) ? "" : `<span class="card-contact">
         <span class="ci${c.phone ? " on" : ""}" title="${c.phone ? "Téléphone publié" : "Pas de téléphone publié"}">${icon("phone")}</span>
         <span class="ci${c.email ? " on" : ""}" title="${c.email ? "Mail publié" : "Pas de mail publié"}">${icon("mail")}</span>
@@ -861,6 +920,7 @@
     const acts = [], n = state.gkinds;
     let text = "Essaie d'élargir ta recherche :";
     if (contactFilter()) acts.push(["contact-off", "Afficher aussi sans contact", "phone"]);
+    if (newFilter()) acts.push(["new-off", "Afficher toutes les offres", "layers"]);
     if (state.hiddenSources.size) acts.push(["show-sources", "Réafficher toutes les sources", "layers"]);
     if (isGame()) {
       if (state.gkind === "alt" && n.stage) acts.push(["game-stage", `Avec les stages (${fmtInt(n.stage)})`, "plus"]);
@@ -901,6 +961,9 @@
   const favEmptyHtml = () => (favs.size && state.contactOnly
     ? stateHtml("phone", "Aucun favori avec contact", "Tes favoris n'ont ni téléphone ni mail publié.", [["contact-off", "Afficher tous mes favoris", "star"]])
     : stateHtml("star", "Aucun favori pour l'instant", "Clique sur l'étoile d'une offre pour la retrouver ici, même après avoir fermé l'appli."));
+  const trackEmptyHtml = () => (track.size()
+    ? stateHtml("clipboard", "Rien à cette étape", "Tes autres candidatures sont toujours là.", [["track-all", "Voir toutes mes candidatures", "clipboard"]])
+    : stateHtml("clipboard", "Aucune candidature suivie", "Ouvre une offre ou une entreprise, puis clique sur « J'ai postulé ». Tu la retrouveras ici, avec un rappel pour relancer au bout de 10 jours."));
   const errorHtml = () => stateHtml("info", "La recherche a échoué", esc(state.error), [["retry", "Réessayer", "refresh"]]);
 
   function renderSkeleton() {
@@ -913,7 +976,8 @@
     $("#count").textContent = "…";
     $("#count-label").textContent = "offres";
     $("#stats").textContent = `Recherche en cours · ${contextLabel()}`;
-    document.body.classList.remove("fav-view");
+    document.body.classList.remove("fav-view", "track-view");
+    $("#new-only").hidden = true;
     if (wide.matches) {
       $("#detail-body").innerHTML = `<div class="d-wrap d-skel" aria-hidden="true">
         <div class="ds-head"><span class="ds-av"></span><div><span class="ds-l1"></span><span class="ds-l2"></span><span class="ds-l3"></span></div></div>
@@ -922,18 +986,23 @@
   }
 
   function renderResults({ animateCount = false } = {}) {
-    document.body.classList.toggle("fav-view", state.favOnly);
+    document.body.classList.toggle("fav-view", !!state.mine);
+    document.body.classList.toggle("track-view", isTrack());
+    const fresh = state.mine ? 0 : state.offers.filter(news.isNew).length, nb = $("#new-only");
+    nb.hidden = !fresh && !newFilter();
+    nb.setAttribute("aria-pressed", String(newFilter()));
+    $(".n", nb).textContent = fresh;
     renderSourceChips();
     const list = visibleList();
     state.view = list;
     renderHead(list, animateCount);
     const box = $("#results");
-    if (state.error && !state.favOnly) box.innerHTML = errorHtml();
-    else if (!state.favOnly && !state.lastSources.length) box.innerHTML = noSourceHtml();
-    else if (!list.length) box.innerHTML = state.favOnly ? favEmptyHtml() : emptyHtml();
+    if (state.error && !state.mine) box.innerHTML = errorHtml();
+    else if (!state.mine && !state.lastSources.length) box.innerHTML = noSourceHtml();
+    else if (!list.length) box.innerHTML = isTrack() ? trackEmptyHtml() : isFavs() ? favEmptyHtml() : emptyHtml();
     else box.innerHTML = list.map(cardHtml).join("");
     box.setAttribute("aria-busy", "false");
-    $("#more").hidden = state.favOnly || !!state.error || !state.hasMore;
+    $("#more").hidden = !!state.mine || !!state.error || !state.hasMore;
     state.animateFrom = Infinity;
     // panneau de detail : garde l'offre choisie si elle est encore visible
     if (state.selectedId && list.some((o) => o.id === state.selectedId)) return;
@@ -962,6 +1031,8 @@
   function doAction(a) {
     switch (a) {
       case "contact-off": state.contactOnly = false; syncToggles(); renderResults(); break;
+      case "new-off": state.newOnly = false; renderResults(); break;
+      case "track-all": state.trackFilter = ""; renderResults(); break;
       case "show-sources": state.hiddenSources.clear(); renderResults(); break;
       case "clear-q": $("#q").value = ""; runSearch(); break;
       case "all-domains": state.domain = ""; runSearch(); break;
@@ -986,12 +1057,31 @@
 
   /* ================================================================ panneau de detail */
   const monthOf = (ym, lang) => new Date(+ym.slice(0, 4), +ym.slice(5) - 1, 1).toLocaleDateString(lang, { month: "long", year: "numeric" });
+  function signature() {
+    if (!account) return "";
+    const p = account.profile;
+    return [[p.firstName, p.lastName].filter(Boolean).join(" "), p.phone, account.user.email, p.linkedin, p.github, p.website].filter(Boolean).join("\n");
+  }
+  // relance : t = candidature suivie (voir track.js)
+  function followUpMessage(o, t) {
+    const day = window.liotlecDays.label, hello = o.contact?.name;
+    if (o.country && !FRENCH_SPEAKING.includes(o.country)) {
+      return { subject: `Follow-up: application – ${o.title}`,
+        body: `Dear ${hello || "Hiring Team"},\n\nI am following up on my application for the position "${o.title}"${t.sent ? `, sent on ${day(t.sent, "en-GB")}` : ""}.\n` +
+          `I am still very interested in this opportunity${o.company ? ` at ${o.company}` : ""} and would be glad to discuss it with you.\n\nThank you for your time.\n\nKind regards,\n${signature()}` };
+    }
+    const spont = isSpont(o);
+    return { subject: spont ? "Relance – candidature spontanée en alternance" : `Relance – candidature ${o.title}`,
+      body: `Bonjour${hello ? " " + hello : ""},\n\nJe me permets de revenir vers vous au sujet de ma candidature ${spont ? "spontanée" : `« ${o.title} »`}${t.sent ? `, envoyée le ${day(t.sent)}` : ""}.\n` +
+        `Je suis toujours très intéressé(e) par cette opportunité${o.company ? ` chez ${o.company}` : ""} et je reste disponible pour un échange.\n\n` +
+        `Je vous remercie par avance de votre retour.\n\nBien cordialement,\n${signature()}` };
+  }
   // message de candidature, complete avec le profil si on est connecte
   function application(o, { short = false } = {}) {
     const p = account?.profile || {}, start = p.start || "2027-11", school = p.school || "42";
     const lines = (...list) => list.filter(Boolean).join("\n");
     const block = (text) => (text ? `${text}\n\n` : "");
-    const sign = account ? lines([p.firstName, p.lastName].filter(Boolean).join(" "), p.phone, account.user.email, p.linkedin, p.github, p.website) : "";
+    const sign = signature();
     const hello = o.contact?.name;
     let subject, body;
     if (o.country && !FRENCH_SPEAKING.includes(o.country)) {
@@ -1016,10 +1106,10 @@
     }
     return { subject, body };
   }
+  const mailLink = (o, { subject, body }) => `mailto:${o.contact.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   function mailtoHref(o) {
-    const link = ({ subject, body }) => `mailto:${o.contact.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-    const full = link(application(o));
-    return full.length <= 2000 ? full : link(application(o, { short: true }));   // Windows coupe les liens mail trop longs
+    const full = mailLink(o, application(o));
+    return full.length <= 2000 ? full : mailLink(o, application(o, { short: true }));   // Windows coupe les liens mail trop longs
   }
   // CV et message prets a l'emploi, sous le contact du recruteur
   function dossierHtml(o) {
@@ -1082,7 +1172,7 @@
       </div>
       <div class="d-badges">
         ${spont ? `<span class="tag tag-spont">${icon("send")}<span>Candidature spontanée</span></span>` : ""}
-        ${isFresh(o.date) ? `<span class="tag tag-new"><span>Nouveau</span></span>` : ""}
+        ${news.isNew(o) ? `<span class="tag tag-new" title="Apparue depuis ta dernière visite"><span>Nouveau</span></span>` : ""}
         ${o.date ? `<span class="tag">${icon("clock")}<span>${esc(relDate(o.date))}</span></span>` : ""}
         ${via ? `<span class="tag">${icon("layers")}<span>via ${esc(via)}</span></span>` : ""}
       </div>
@@ -1093,6 +1183,7 @@
         <button type="button" class="fav-btn${isFav ? " on" : ""}" data-fav data-fav-id="${esc(o.id)}" aria-pressed="${isFav}" aria-label="Favori" title="${isFav ? "Retirer des favoris" : "Ajouter aux favoris"}">${icon("star")}</button>
       </div>
       <section class="d-card"><h3>${icon("phone")}Contact recruteur</h3>${contact}</section>
+      ${track.cardHtml(o)}
       ${dossierHtml(o)}
       ${facts.length ? `<section class="d-facts">${facts.map(([k, v, ic]) => `<div class="fact">${icon(ic)}<div><span>${k}</span><b>${esc(v)}</b></div></div>`).join("")}</section>` : ""}
       ${o.description ? `<section class="d-card"><h3>${icon("info")}Description</h3><div class="d-text">${linkify(highlight(o.description, state.q))}</div></section>` : ""}
@@ -1165,6 +1256,7 @@
     const fav = e.target.closest("[data-fav]");
     if (fav) toggleFav(fav.dataset.favId);
   });
+  track.listen($("#detail-body"), () => state.selectedId && findOffer(state.selectedId));
   wide.addEventListener("change", () => {
     if (!wide.matches) return;
     closeSheet({ silent: true });
@@ -1260,6 +1352,7 @@
   /* ================================================================ demarrage */
   async function init() {
     saveFavs();
+    syncTrack();
     renderMySearch();
     syncThemeMeta();
     renderCountdown();

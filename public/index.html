@@ -64,6 +64,8 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.4L3.5 9M3.5 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.4l1.9-2.4M20.5 20v-5h-5"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 8.5 12 3.5l5 5M4 15.5v3A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5v-3"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.5v12M7 11l5 5 5-5M4 15.5v3A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5v-3"/></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v.5a1.5 1.5 0 0 1-1.5 1.5h-3A1.5 1.5 0 0 1 9 4.5ZM8.8 13.4l2.2 2.2 4.2-4.4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 1 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10ZM10 20a2.2 2.2 0 0 0 4 0"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9.5 21h-4A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3h4M16 16.5l4.5-4.5L16 7.5M20.5 12H9"/></symbol>
   </svg>
 
@@ -87,6 +89,10 @@
         <button type="button" class="icon-btn" id="fav-only" aria-pressed="false" aria-label="Favoris" title="Mes favoris">
           <svg class="i" aria-hidden="true"><use href="#i-star"/></svg>
           <span class="badge" id="fav-count" hidden></span>
+        </button>
+        <button type="button" class="icon-btn" id="track-only" aria-pressed="false" aria-label="Mon suivi de candidatures" title="Mon suivi de candidatures">
+          <svg class="i" aria-hidden="true"><use href="#i-clipboard"/></svg>
+          <span class="badge due" id="track-count" hidden></span>
         </button>
         <button type="button" class="icon-btn" id="theme-toggle" aria-label="Changer de thème" title="Thème clair / sombre">
           <svg class="i only-dark" aria-hidden="true"><use href="#i-sun"/></svg>
@@ -255,6 +261,9 @@
               <option value="all">Toute la France</option>
             </select>
           </label>
+          <button type="button" class="toggle" id="new-only" aria-pressed="false" title="Seulement les offres apparues depuis ta dernière visite" hidden>
+            <svg class="i" aria-hidden="true"><use href="#i-sparkle"/></svg><span>Nouvelles</span><span class="n"></span>
+          </button>
           <button type="button" class="toggle" id="contact-only" aria-pressed="false" title="Seulement les offres avec téléphone ou mail">
             <svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>Avec contact</span>
           </button>
@@ -325,6 +334,7 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/track.js"></script>
   <script src="/app.js"></script>
   <script src="/account.js"></script>
 </body>

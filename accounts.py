@@ -1,5 +1,5 @@
 """
-liotlec alternative - comptes : profil, preferences de recherche, CV et favoris.
+liotlec alternative - comptes : profil, preferences de recherche, CV, favoris et suivi des candidatures.
 
 - Tout reste sur ce PC, dans data/liotlec.db (SQLite). Ce dossier n'est jamais publie (.gitignore).
 - Mots de passe : seule une empreinte scrypt est gardee, on ne peut pas retrouver le mot de passe.
@@ -21,6 +21,7 @@ import threading
 import time
 import urllib.parse
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 DATA = Path(os.environ.get("LIOTLEC_DATA") or Path(__file__).resolve().parent / "data")
@@ -28,6 +29,7 @@ SESSION_DAYS = 30
 MAX_CV = 5 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 MAX_FAVS = 1000
+MAX_TRACK = 1000
 MIN_PASSWORD = 8
 
 SCHEMA = """
@@ -42,6 +44,10 @@ CREATE TABLE IF NOT EXISTS cvs (
 CREATE TABLE IF NOT EXISTS favs (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   offer_id TEXT NOT NULL, offer TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY (user_id, offer_id));
+CREATE TABLE IF NOT EXISTS track (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  offer_id TEXT NOT NULL, offer TEXT NOT NULL, status TEXT NOT NULL, sent TEXT NOT NULL, date TEXT NOT NULL,
+  note TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY (user_id, offer_id));
 """
 
 
@@ -215,9 +221,12 @@ def describe(con, user):
     """Tout ce que l'interface doit savoir du compte (jamais l'empreinte du mot de passe, ni le contenu du CV)."""
     cv = con.execute("SELECT name, size, added FROM cvs WHERE user_id = ?", (user["id"],)).fetchone()
     favs = con.execute("SELECT offer FROM favs WHERE user_id = ? ORDER BY added, rowid", (user["id"],)).fetchall()
+    track = con.execute("SELECT * FROM track WHERE user_id = ? ORDER BY added, rowid", (user["id"],)).fetchall()
     prefs = json.loads(user["prefs"])
     return {"user": {"email": user["email"], "created": user["created"]}, "profile": json.loads(user["profile"]),
-            "prefs": prefs or None, "cv": dict(cv) if cv else None, "favs": [json.loads(f["offer"]) for f in favs]}
+            "prefs": prefs or None, "cv": dict(cv) if cv else None, "favs": [json.loads(f["offer"]) for f in favs],
+            "track": [{"id": t["offer_id"], "offer": json.loads(t["offer"]), **{k: t[k] for k in ("status", "sent", "date", "note")}}
+                      for t in track]}
 
 
 def register(body):
@@ -293,6 +302,40 @@ def change_favs(user, body):
             con.execute("DELETE FROM favs WHERE user_id = ? AND offer_id = ?", (user["id"], body["remove"][:300]))
         if con.execute("SELECT COUNT(*) FROM favs WHERE user_id = ?", (user["id"],)).fetchone()[0] > MAX_FAVS:
             raise Refused(f"Tu as atteint la limite de {MAX_FAVS} favoris.")     # annule aussi l'ajout
+
+
+# etapes d'une candidature : a faire, envoyee, relancee, entretien, acceptee, refusee
+STATUSES = ("todo", "sent", "followed", "interview", "yes", "no")
+
+
+def _day(value):
+    """Date "AAAA-MM-JJ", ou vide."""
+    if value in (None, ""):
+        return ""
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        raise Refused("Cette date n'est pas valide.")
+
+
+def change_track(user, body):
+    """Ajoute, modifie ou retire des candidatures. "merge" : n'ecrase pas celles deja dans le compte."""
+    rows = body.get("set") if isinstance(body.get("set"), list) else []
+    with db() as con:
+        for t in rows[:MAX_TRACK]:
+            offer = t.get("offer") if isinstance(t, dict) else None
+            if not isinstance(offer, dict) or not isinstance(offer.get("id"), str) or not offer["id"] or t.get("status") not in STATUSES:
+                raise Refused("Candidature invalide.")
+            con.execute(
+                "INSERT INTO track VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, offer_id) DO "
+                + ("NOTHING" if body.get("merge") is True else
+                   "UPDATE SET status = excluded.status, sent = excluded.sent, date = excluded.date, note = excluded.note"),
+                (user["id"], offer["id"][:300], json.dumps(offer, ensure_ascii=False), t["status"], _day(t.get("sent")), _day(t.get("date")),
+                 _text(t.get("note"), 2000, lines=True), time.time()))
+        if isinstance(body.get("remove"), str):
+            con.execute("DELETE FROM track WHERE user_id = ? AND offer_id = ?", (user["id"], body["remove"][:300]))
+        if con.execute("SELECT COUNT(*) FROM track WHERE user_id = ?", (user["id"],)).fetchone()[0] > MAX_TRACK:
+            raise Refused(f"Tu as atteint la limite de {MAX_TRACK} candidatures.")     # annule aussi l'ajout
 
 
 def save_cv(user, name, content):
@@ -415,8 +458,8 @@ class AccountRoutes:
             with db() as con:
                 con.execute(f"UPDATE users SET {action} = ? WHERE id = ?",
                             (json.dumps(clean, ensure_ascii=False), user["id"]))
-        elif (method, action) == ("POST", "favs"):
-            change_favs(user, self.read_json())
+        elif (method, action) in (("POST", "favs"), ("POST", "track")):
+            (change_favs if action == "favs" else change_track)(user, self.read_json())
             return self.send_json({"ok": True})
         elif (method, action) == ("POST", "email"):
             change_email(user, self.read_json())
@@ -425,7 +468,7 @@ class AccountRoutes:
         elif (method, action) == ("POST", "delete"):
             confirm_password(user, self.read_json().get("current"))
             with db() as con:
-                con.execute("DELETE FROM users WHERE id = ?", (user["id"],))     # et, en cascade, CV, favoris, sessions
+                con.execute("DELETE FROM users WHERE id = ?", (user["id"],))     # et, en cascade, CV, favoris, suivi, sessions
             return self.send_json({"user": None}, headers=[self.set_session("")])
         else:
             raise Refused("Adresse inconnue.", 404)
