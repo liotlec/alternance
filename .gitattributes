@@ -1,3 +1,6 @@
 * text=auto
 # un .bat doit garder les fins de ligne Windows
 *.bat text eol=crlf
+# moteur de traduction : copie exacte, ne pas toucher aux fins de ligne
+public/vendor/** -text
+*.wasm binary

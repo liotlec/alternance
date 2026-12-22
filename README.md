@@ -18,6 +18,7 @@ Il **regroupe les offres de 11 sources** en une seule recherche :
   et le nombre d'offres par type : alternance, + stages, tous postes ;
 - source indiquée (**« via … »**) dans le détail de chaque offre, puces pour **masquer / afficher une source**, tri **plus récentes / plus proches** ;
 - **doublons supprimés** entre sources, **favoris** (étoile), filtre **« Avec contact »**, URL partageable ;
+- **traduction automatique en français** des descriptions étrangères, avec un bouton « Voir l'original » ;
 - **suivi de candidatures** : « J'ai postulé » dans le détail d'une offre, puis les étapes (envoyée, relancée, entretien, réponse), tes notes, et un **rappel de relance au bout de 10 jours** avec un message déjà rédigé ;
 - badge **« Nouveau »** et filtre « Nouvelles » sur les offres apparues depuis ta dernière visite ;
 - **compte** (facultatif) : profil, **CV en PDF**, recherche enregistrée à relancer en un clic, favoris, et messages de candidature complétés avec tes infos ;
@@ -56,6 +57,14 @@ Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses ma
 
 - **Rappels :** ils s'affichent dans l'appli (pastille rouge en haut, et accueil), pas en notification. Ils comptent 10 jours depuis l'envoi ou la dernière relance : `REMIND` dans `track.js`.
 - **« Nouveau »** veut dire : publiée récemment et jamais affichée dans ce navigateur avant cette visite. Une nouvelle visite commence après 2 h sans recherche. Rien n'est nouveau à la toute première visite.
+
+## Traduction des annonces étrangères
+
+- **Automatique** pour l'anglais et l'allemand, dès qu'une annonce est ouverte. Pour le néerlandais, l'espagnol, l'italien, le polonais et le portugais : bouton « Traduire ».
+- **Sans clé ni quota.** Le moteur ([Bergamot](https://github.com/browsermt/bergamot-translator), celui de Firefox) tourne dans le navigateur : le texte des annonces n'est envoyé à aucun traducteur en ligne.
+- **Première fois :** téléchargement des dictionnaires publics de [Mozilla](https://github.com/mozilla/translations) (environ 26 Mo par langue, licence MPL-2.0), puis ils restent dans le navigateur. Leur empreinte est vérifiée.
+- **À savoir :** c'est une traduction automatique, donc parfois maladroite. Le titre reste en langue d'origine. Une ligne dont un nombre, un lien ou un mail serait déformé n'est pas traduite.
+- **Adresse :** utiliser `http://localhost:8000` (pas `127.0.0.1`). L'espace de Mozilla n'accepte que les pages locales : avant une mise en ligne, il faudra copier les dictionnaires sur son propre serveur.
 
 ## Les sources
 
@@ -136,6 +145,8 @@ public/index.html           page
 public/style.css            design (clair / sombre, responsive)
 public/app.js               recherche, autocomplétion, filtres, favoris, panneau de détail, rendu
 public/track.js             suivi des candidatures et nouvelles offres
+public/translate.js         traduction des descriptions étrangères
+public/vendor/bergamot/     moteur de traduction de Mozilla, copié sans modification
 public/account.js           fenêtre « Mon compte »
 ```
 

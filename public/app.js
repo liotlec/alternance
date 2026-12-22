@@ -268,6 +268,15 @@
     changed() { syncTrack(); renderMySearch(); if (isResults()) renderResults(); refreshDetail(); },
     followUp: (o, t) => { const m = followUpMessage(o, t); return { ...m, href: o.contact?.email ? mailLink(o, m) : "" }; },
   });
+  // traduction des descriptions (voir translate.js) : seule la carte "Description" est redessinee
+  const translate = window.liotlecTranslate({
+    icon,
+    render: (text) => linkify(highlight(text, state.q)),
+    changed() {
+      const el = $("#detail-body [data-desc]"), o = el && findOffer(state.selectedId);
+      if (o) el.innerHTML = translate.html(o);
+    },
+  });
   function syncTrack() {
     const due = track.count("due"), b = $("#track-count"), label = `Mon suivi de candidatures${due ? ` : ${due} à relancer` : ""}`;
     b.textContent = due;
@@ -1186,7 +1195,7 @@
       ${track.cardHtml(o)}
       ${dossierHtml(o)}
       ${facts.length ? `<section class="d-facts">${facts.map(([k, v, ic]) => `<div class="fact">${icon(ic)}<div><span>${k}</span><b>${esc(v)}</b></div></div>`).join("")}</section>` : ""}
-      ${o.description ? `<section class="d-card"><h3>${icon("info")}Description</h3><div class="d-text">${linkify(highlight(o.description, state.q))}</div></section>` : ""}
+      ${o.description ? `<section class="d-card"><h3>${icon("info")}Description</h3><div data-desc>${translate.html(o)}</div></section>` : ""}
       <footer class="d-foot">${map}${o.url && via ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">Annonce sur ${esc(via)}${icon("arrow-up-right")}</a>` : ""}</footer>
     </div>`;
   }
@@ -1211,6 +1220,7 @@
       if (scroll) card.scrollIntoView({ block: "nearest", behavior: reduceMotion.matches ? "auto" : "smooth" });
     }
     const body = $("#detail-body");
+    translate.open(o);
     body.innerHTML = detailHtml(o);
     body.scrollTop = 0;
     if (!wide.matches) openSheet();
@@ -1255,6 +1265,7 @@
     if (e.target.closest("[data-close]")) return closeSheet();
     const fav = e.target.closest("[data-fav]");
     if (fav) toggleFav(fav.dataset.favId);
+    if (e.target.closest("[data-tr]")) translate.click();
   });
   track.listen($("#detail-body"), () => state.selectedId && findOffer(state.selectedId));
   wide.addEventListener("change", () => {
