@@ -368,9 +368,19 @@
     </div>
   </dialog>
 
+  <dialog id="mail-dialog" class="dialog" aria-labelledby="mail-title">
+    <div class="dialog-inner">
+      <form method="dialog">
+        <button class="icon-btn dialog-x" aria-label="Fermer"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </form>
+      <div id="mail-body"></div>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/track.js"></script>
 <script src="/translate.js"></script>
+  <script src="/mail.js"></script>
   <script src="/app.js"></script>
   <script src="/account.js"></script>
   <script src="/bureau.js"></script>

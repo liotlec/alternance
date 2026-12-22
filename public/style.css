@@ -956,6 +956,24 @@ body.is-results .footer { max-width: 1480px; margin-top: 10px; }
 .track-off { margin-top: 12px; font-size: 13px; color: var(--text-3); }
 .todo-chip .i { color: var(--bad); }
 
+/* ------------------------------------------------------------------ message de candidature (mail.js) */
+#mail-dialog { width: min(680px, calc(100vw - 28px)); max-height: min(92vh, 900px); }
+.m-opts { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+.m-to { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; min-width: 0; }
+.m-to span { color: var(--text-2); font-size: 13px; font-weight: 600; }
+.m-to b { min-width: 0; overflow-wrap: anywhere; }
+#mail-text { min-height: 260px; }
+.m-undo { margin: 8px 0 0; color: var(--text-2); font-size: 13px; }
+.m-match { display: grid; gap: 10px; margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: var(--chip); font-size: 13px; }
+.m-match p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.m-match p b { margin-right: 4px; }
+.m-match small { color: var(--text-2); font-size: 13px; }
+.tag.m-yes { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+.m-foot { margin-top: 18px; }
+.m-done { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: var(--sel); font-size: 14px; }
+.m-done[hidden] { display: none; }
+.m-done span { flex: 1 1 200px; color: var(--text-2); font-size: 13px; }
+
 /* ------------------------------------------------------------------ notification */
 .toast {
   position: fixed; left: 50%; bottom: 28px; z-index: 120; display: flex; align-items: center; gap: 10px;

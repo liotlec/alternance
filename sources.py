@@ -82,7 +82,8 @@ def haversine(lat1, lon1, lat2, lon2):
     return round(2 * 6371.0 * math.asin(math.sqrt(a)), 1)
 
 
-EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]*\w")
+# sans les adresses masquees par certains sites (emxxx@xxx.fr)
+EMAIL_RE = re.compile(r"(?i)(?<![\w.+-])(?![\w.+-]*xxx)[\w.+-]+@(?!xx+\.|ex[ae]mple\.)[\w-]+\.[\w.-]*\w")
 URL_RE = re.compile(r"https?://[^\s<>\"')]+")
 PHONE_RE = re.compile(r"(?:\+33\s?|0)[1-9](?:[\s.-]?\d{2}){4}")
 

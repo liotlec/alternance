@@ -199,7 +199,7 @@
       <label class="cv-drop" id="cv-drop"><input type="file" id="cv-file" class="vh" accept="application/pdf,.pdf">
         <span class="spinner" aria-hidden="true"></span>${icon("upload")}<b>${cv ? "Remplacer mon CV" : "Choisis ton CV"}</b><small>ou dépose-le ici · PDF, 5 Mo au maximum</small></label>
       <p class="f-msg" id="cv-msg" role="status"></p>
-      <p class="acc-tip">${icon("info")}<span>Ton CV est à portée de main dans chaque offre, dans « Mon dossier ». Un lien mail ne peut pas joindre un fichier tout seul : tu l'ajoutes au moment d'envoyer.</span></p>`;
+      <p class="acc-tip">${icon("info")}<span>Ton CV est à portée de main dans chaque offre, dans « Mon message ». Un lien mail ne peut pas joindre un fichier tout seul : tu l'ajoutes au moment d'envoyer.</span></p>`;
   }
   async function sendCv(file) {
     const drop = $("#cv-drop"), msg = (t, ok) => { const el = $("#cv-msg"); if (el) { el.textContent = t; el.classList.toggle("ok", !!ok); } };

@@ -11,15 +11,16 @@ window.liotlecDays = (() => {
   const label = (s, lang = "fr-FR") => {
     const d = parse(s), opts = { day: "numeric", month: "long" };
     if (lang !== "fr-FR" || d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
-    return d.toLocaleDateString(lang, opts);
+    const text = d.toLocaleDateString(lang, opts);
+    return lang === "fr-FR" ? text.replace(/^1 /, "1er ") : text;
   };
   const near = (s) => { const n = until(s); return n === 0 ? "aujourd'hui" : n === 1 ? "demain" : n > 1 ? `dans ${n} jours` : `le ${label(s)}`; };
   return { today, add, until, label, near };
 })();
 
 /* ================================================================ candidatures */
-// outils : icon, esc, toast ; changed() : a appeler quand le suivi change ; followUp(offre, candidature) : message de relance
-window.liotlecTrack = ({ icon, esc, toast, changed, followUp }) => {
+// outils : icon, esc, toast ; changed() : a appeler quand le suivi change
+window.liotlecTrack = ({ icon, esc, toast, changed }) => {
   const KEY = "liotlec:suivi";
   const REMIND = 10;      // jours sans reponse avant de proposer une relance
   const days = window.liotlecDays;
@@ -157,13 +158,12 @@ window.liotlecTrack = ({ icon, esc, toast, changed, followUp }) => {
         <p class="d-note">Garde une trace de tes candidatures : tu auras un rappel pour relancer au bout de ${REMIND} jours.</p></section>`;
     }
     const s = STAGES[t.status], [tone, ic, text] = reminder(t);
-    const mail = waiting(t) && followUp(o, t);
     return `<section class="d-card track"><h3>${icon("clipboard")}Ma candidature</h3>
       <div class="steps" role="group" aria-label="Étape de la candidature">${Object.entries(STAGES).map(([k, x]) =>
         `<button type="button" class="step st-${k}${k === t.status ? " on" : ""}" data-stage="${k}" aria-pressed="${k === t.status}">${icon(x.icon)}${x.label}</button>`).join("")}</div>
       <p class="t-remind ${tone}">${icon(ic)}<span>${text}</span></p>
-      ${mail ? `<div class="dossier">
-        ${mail.href ? `<a class="btn btn-sm" href="${esc(mail.href)}">${icon("mail")}Écrire ma relance</a>` : `<button type="button" class="btn btn-sm" data-copy="${esc(mail.body)}">${icon("copy")}Copier ma relance</button>`}
+      ${waiting(t) ? `<div class="dossier">
+        <button type="button" class="btn btn-sm" data-mail="followUp">${icon("mail")}Préparer ma relance</button>
         ${isDue(t) ? `<button type="button" class="btn btn-sm track-main" data-stage="followed" data-again>${icon("check")}J'ai relancé</button>` : ""}</div>` : ""}
       <div class="f-grid">
         ${s.when ? `<label class="f wide"><span>${s.when}</span><input type="date" data-track-date value="${esc(t.date)}" min="2026-01-01"${t.status === "interview" ? "" : ` max="${days.today()}"`}></label>` : ""}
@@ -197,7 +197,7 @@ window.liotlecTrack = ({ icon, esc, toast, changed, followUp }) => {
   }
 
   return { FILTERS, list, count, tagHtml, whenHtml, cardHtml, listen, setAccount,
-    offer: (id) => items.get(id)?.offer, coming: () => [...items.values()].filter(isComing).length, size: () => items.size, inAccount: () => onServer };
+    offer: (id) => items.get(id)?.offer, get: (id) => items.get(id), mark: setStage, coming: () => [...items.values()].filter(isComing).length, size: () => items.size, inAccount: () => onServer };
 };
 
 /* ================================================================ nouvelles offres depuis la derniere visite */

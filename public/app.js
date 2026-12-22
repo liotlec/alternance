@@ -76,7 +76,8 @@
 
   /* ================================================================ petits utilitaires d'affichage */
   function toast(msg, ic = "check") {
-    const el = $("#toast");
+    const el = $("#toast"), host = document.activeElement?.closest("dialog[open]") || $("dialog[open]") || document.body;
+    if (el.parentNode !== host) { el.classList.remove("show"); host.append(el); el.getBoundingClientRect(); }   // sinon cache derriere la fenetre
     el.innerHTML = `${icon(ic)}<span>${esc(msg)}</span>`;
     el.classList.add("show");
     clearTimeout(toast.t);
@@ -255,6 +256,7 @@
     renderMySearch();
     if (isResults() && (state.mine || state.offers.length)) renderResults();   // pas pendant un premier chargement
     refreshDetail();
+    mail.refresh();
   }
   const syncMine = () => {
     $("#fav-only").setAttribute("aria-pressed", String(isFavs()));
@@ -266,8 +268,9 @@
   const track = window.liotlecTrack({
     icon, esc, toast,
     changed() { syncTrack(); renderMySearch(); if (isResults()) renderResults(); refreshDetail(); },
-    followUp: (o, t) => { const m = followUpMessage(o, t); return { ...m, href: o.contact?.email ? mailLink(o, m) : "" }; },
   });
+  // message de candidature ou de relance (voir mail.js)
+  const mail = window.liotlecMail({ $, icon, esc, toast, track, account: () => account, foreign: (o) => !!o.country && o.country !== "fr" && !FRENCH_SPEAKING.includes(o.country) });
   // traduction des descriptions (voir translate.js) : seule la carte "Description" est redessinee
   const translate = window.liotlecTranslate({
     icon,
@@ -1065,73 +1068,17 @@
   }
 
   /* ================================================================ panneau de detail */
-  const monthOf = (ym, lang) => new Date(+ym.slice(0, 4), +ym.slice(5) - 1, 1).toLocaleDateString(lang, { month: "long", year: "numeric" });
-  function signature() {
-    if (!account) return "";
-    const p = account.profile;
-    return [[p.firstName, p.lastName].filter(Boolean).join(" "), p.phone, account.user.email, p.linkedin, p.github, p.website].filter(Boolean).join("\n");
-  }
-  // relance : t = candidature suivie (voir track.js)
-  function followUpMessage(o, t) {
-    const day = window.liotlecDays.label, hello = o.contact?.name;
-    if (o.country && !FRENCH_SPEAKING.includes(o.country)) {
-      return { subject: `Follow-up: application – ${o.title}`,
-        body: `Dear ${hello || "Hiring Team"},\n\nI am following up on my application for the position "${o.title}"${t.sent ? `, sent on ${day(t.sent, "en-GB")}` : ""}.\n` +
-          `I am still very interested in this opportunity${o.company ? ` at ${o.company}` : ""} and would be glad to discuss it with you.\n\nThank you for your time.\n\nKind regards,\n${signature()}` };
-    }
-    const spont = isSpont(o);
-    return { subject: spont ? "Relance – candidature spontanée en alternance" : `Relance – candidature ${o.title}`,
-      body: `Bonjour${hello ? " " + hello : ""},\n\nJe me permets de revenir vers vous au sujet de ma candidature ${spont ? "spontanée" : `« ${o.title} »`}${t.sent ? `, envoyée le ${day(t.sent)}` : ""}.\n` +
-        `Je suis toujours très intéressé(e) par cette opportunité${o.company ? ` chez ${o.company}` : ""} et je reste disponible pour un échange.\n\n` +
-        `Je vous remercie par avance de votre retour.\n\nBien cordialement,\n${signature()}` };
-  }
-  // message de candidature, complete avec le profil si on est connecte
-  function application(o, { short = false } = {}) {
-    const p = account?.profile || {}, start = p.start || "2027-11", school = p.school || "42";
-    const lines = (...list) => list.filter(Boolean).join("\n");
-    const block = (text) => (text ? `${text}\n\n` : "");
-    const sign = signature();
-    const hello = o.contact?.name;
-    let subject, body;
-    if (o.country && !FRENCH_SPEAKING.includes(o.country)) {
-      // offre a l'etranger dans un pays non francophone : modele en anglais
-      subject = `Application – ${o.title}`;
-      body = `Dear ${hello || "Hiring Team"},\n\n` +
-        `I am writing regarding your opening "${o.title}".\n` +
-        `I am a software engineering student at ${school}${/^42\b/.test(school) ? " (peer-to-peer coding school, France)" : ""} and I am looking for an international experience starting in ${monthOf(start, "en-GB")}.\n\n` +
-        block(lines(p.skills && `Skills: ${p.skills}`, p.languages && `Languages: ${p.languages}`)) +
-        `Please find my CV attached. I would be glad to discuss this opportunity with you.\n\nKind regards,\n${sign}`;
-    } else {
-      const month = monthOf(start, "fr-FR"), from = (/^[aoé]/.test(month) ? "d'" : "de ") + month;   // "d'octobre", "de novembre"
-      const spont = isSpont(o);
-      subject = spont ? `Candidature spontanée – alternance à partir ${from}` : `Candidature ${o.country ? "" : "alternance "}– ${o.title}`;
-      body = `Bonjour${hello ? " " + hello : ""},\n\n` +
-        (spont ? `Je vous adresse ma candidature spontanée pour rejoindre ${o.company}.\n` : `Je vous contacte au sujet de votre offre « ${o.title} ».\n`) +
-        `Étudiant(e) à ${school}, je recherche ${o.country ? "une expérience à l'international" : "une alternance"} à partir ${from}` +
-        `${spont ? "" : " et votre offre correspond à mon projet"}.\n\n` +
-        block(!short && p.about) +
-        block(lines(p.skills && `Compétences : ${p.skills}`, p.languages && `Langues : ${p.languages}`, p.rhythm && `Rythme souhaité : ${p.rhythm}`)) +
-        `Vous trouverez mon CV en pièce jointe. Je reste disponible pour un échange.\n\nBien cordialement,\n${sign}`;
-    }
-    return { subject, body };
-  }
-  const mailLink = (o, { subject, body }) => `mailto:${o.contact.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  function mailtoHref(o) {
-    const full = mailLink(o, application(o));
-    return full.length <= 2000 ? full : mailLink(o, application(o, { short: true }));   // Windows coupe les liens mail trop longs
-  }
-  // CV et message prets a l'emploi, sous le contact du recruteur
+  // message de candidature (voir mail.js) et CV, sous le contact du recruteur
   function dossierHtml(o) {
-    if (!account) return "";
-    const cv = account.cv;
-    return `<section class="d-card"><h3>${icon("user")}Mon dossier</h3>
+    const cv = account?.cv;
+    return `<section class="d-card"><h3>${icon("send")}Mon message</h3>
       <div class="dossier">
+        <button type="button" class="btn btn-sm" data-mail="apply">${icon("sparkle")}Préparer mon message</button>
         ${cv ? `<a class="btn btn-sm" href="/api/account/cv?telecharger" download title="${esc(cv.name)}">${icon("download")}Mon CV</a>`
-          : `<button type="button" class="btn btn-sm" data-open-account="cv">${icon("plus")}Ajouter mon CV</button>`}
-        <button type="button" class="btn btn-sm" data-copy="${esc(application(o).body)}">${icon("copy")}Copier mon message</button>
-        <button type="button" class="link-btn" data-open-account="profile">Modifier mon profil</button>
+          : account ? `<button type="button" class="btn btn-sm" data-open-account="cv">${icon("plus")}Ajouter mon CV</button>` : ""}
+        ${account ? `<button type="button" class="link-btn" data-open-account="profile">Modifier mon profil</button>` : ""}
       </div>
-      <p class="d-note">${o.contact?.email ? "« Écrire » ouvre un mail déjà rempli : relis-le et joins ton CV avant d'envoyer." : "Colle ton message sur le site de l'annonce, relis-le, puis ajoute ton CV."}</p></section>`;
+      <p class="d-note">${o.contact?.email ? "Un mail adapté à cette offre, à relire avant de l'envoyer." : "Un message adapté à cette offre, à coller sur le site de l'annonce."}</p></section>`;
   }
 
   function detailHtml(o) {
@@ -1155,7 +1102,7 @@
     const rows = [
       c.name ? `<div class="c-row"><span class="c-ic">${icon("user")}</span><span class="c-val">${esc(c.name)}</span></div>` : "",
       c.phone ? `<div class="c-row"><span class="c-ic">${icon("phone")}</span><a class="c-val" href="tel:${esc(tel)}">${esc(c.phone)}</a><button type="button" class="mini-btn" data-copy="${esc(c.phone)}" title="Copier le numéro" aria-label="Copier le numéro">${icon("copy")}</button></div>` : "",
-      c.email ? `<div class="c-row"><span class="c-ic">${icon("mail")}</span><a class="c-val" href="${esc(mailtoHref(o))}">${esc(c.email)}</a><button type="button" class="mini-btn" data-copy="${esc(c.email)}" title="Copier l'adresse" aria-label="Copier l'adresse">${icon("copy")}</button></div>` : "",
+      c.email ? `<div class="c-row"><span class="c-ic">${icon("mail")}</span><a class="c-val" href="mailto:${esc(c.email)}" data-mail="apply">${esc(c.email)}</a><button type="button" class="mini-btn" data-copy="${esc(c.email)}" title="Copier l'adresse" aria-label="Copier l'adresse">${icon("copy")}</button></div>` : "",
     ].join("");
     const studio = o.source === "studios", afjv = o.source === "afjv", firm = o.source === "companies";
     const note = byCompany(o)
@@ -1187,7 +1134,7 @@
       </div>
       <div class="d-actions">
         ${apply ? `<a class="btn btn-primary" href="${esc(apply)}" target="_blank" rel="noopener">${spont ? "Candidater" : afjv ? "Voir l'annonce complète" : c.applyUrl ? "Postuler" : "Voir l'offre"}${icon("arrow-up-right")}</a>` : ""}
-        ${c.email ? `<a class="btn" href="${esc(mailtoHref(o))}">${icon("mail")}Écrire</a>` : ""}
+        ${c.email ? `<button type="button" class="btn" data-mail="apply">${icon("mail")}Écrire</button>` : ""}
         ${c.phone ? `<a class="btn" href="tel:${esc(tel)}">${icon("phone")}Appeler</a>` : ""}
         <button type="button" class="fav-btn${isFav ? " on" : ""}" data-fav data-fav-id="${esc(o.id)}" aria-pressed="${isFav}" aria-label="Favori" title="${isFav ? "Retirer des favoris" : "Ajouter aux favoris"}">${icon("star")}</button>
       </div>
@@ -1266,6 +1213,8 @@
     const fav = e.target.closest("[data-fav]");
     if (fav) toggleFav(fav.dataset.favId);
     if (e.target.closest("[data-tr]")) translate.click();
+    const write = e.target.closest("[data-mail]"), offer = write && findOffer(state.selectedId);
+    if (offer) { e.preventDefault(); mail.open(offer, write.dataset.mail); }
   });
   track.listen($("#detail-body"), () => state.selectedId && findOffer(state.selectedId));
   wide.addEventListener("change", () => {

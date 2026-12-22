@@ -13,7 +13,8 @@ Il **regroupe les offres de 11 sources** en une seule recherche :
   Règles dans `sources.py` (`PATTERNS_42`, `NOT_42`, `is_42`) ;
 - filtres **domaine** (un des métiers 42 ci-dessus) et **type de contrat** (apprentissage / pro / les deux / + stages) ;
 - **offres publiées** et **entreprises à contacter** (candidature spontanée) comptées à part, les offres toujours en premier ;
-- **téléphone et mail du recruteur** quand ils sont publiés : appel en un clic, mail pré-rempli, bouton copier ;
+- **téléphone et mail du recruteur** quand ils sont publiés : appel en un clic, bouton copier ;
+- **message de candidature prêt à relire**, adapté à chaque offre avec ton profil (voir plus bas) ;
 - **espace International** : recherche par pays, en télétravail, avec des mots-clés « stage / alternance » dans la langue locale ;
 - **espace Jeu vidéo** : les offres techniques de 23 studios (Ubisoft, Don't Nod, Voodoo, Larian, Epic, Riot…) et de l'AFJV,
   en France (ville + rayon) ou à l'étranger, avec des raccourcis par spécialité (gameplay, moteur, rendu, online, outils, QA…)
@@ -48,12 +49,20 @@ Le bouton en haut à droite permet de créer un compte. L'appli marche aussi san
 - **Où sont les données ?** Sur ton PC seulement, dans `data/liotlec.db`. Le dossier `data/` est exclu de Git : aucun profil ni CV ne part sur GitHub. Ne l'ajoute jamais à la main.
 - **Chacun son PC, chacun ses comptes.** Un compte créé sur un PC n'existe pas sur un autre. Pour changer de PC, copie le dossier `data/`.
 - **Sécurité :** les mots de passe ne sont gardés que sous forme d'empreinte (scrypt), la session dure 30 jours, et 5 essais ratés bloquent la connexion une minute. Le fichier n'est pas chiffré : une personne qui utilise ta session Windows peut lire ton profil et ton CV.
-- **CV :** un PDF de 5 Mo au maximum. Un lien mail ne peut pas joindre un fichier tout seul : télécharge ton CV depuis « Mon dossier », dans le détail d'une offre, puis joins-le.
+- **CV :** un PDF de 5 Mo au maximum. Un lien mail ne peut pas joindre un fichier tout seul : télécharge ton CV depuis « Mon message », dans le détail d'une offre, puis joins-le.
 - **Suivi et favoris :** sans compte, ils restent dans ton navigateur. À la connexion, ils rejoignent ton compte.
 - **Mot de passe oublié :** `python accounts.py mot-de-passe ton@adresse.fr` dans ce dossier.
 - **Supprimer un compte** (onglet « Compte ») efface aussi son profil, son CV, ses favoris et son suivi.
 
 Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses mail et des mentions RGPD : le serveur actuel n'écoute que sur ton PC.
+
+## Message de candidature
+
+- **Où :** bouton « Préparer mon message » (ou « Écrire » quand un mail est publié) dans le détail d'une offre.
+- **Contenu :** ton profil, tes compétences citées dans l'annonce en premier, et ta « touche perso ». Le texte change selon l'offre : alternance, stage, autre contrat, candidature spontanée, étranger (anglais). Version courte ou complète.
+- **Honnête :** il ne cite que les compétences de ton profil. Celles que l'annonce demande en plus sont seulement signalées.
+- **Envoi :** rien ne part tout seul. Le message s'ouvre dans ta messagerie ou dans Gmail, ou se copie. Les brouillons modifiés restent dans ton navigateur.
+- **Modifier les textes :** `liotlecCompose` dans `public/mail.js`. Pas d'IA pour l'instant.
 
 ## Suivi et nouvelles offres
 
@@ -150,6 +159,7 @@ public/bureau.js            réactions du rat et de la lampe
 public/app.js               recherche, autocomplétion, filtres, favoris, panneau de détail, rendu
 public/track.js             suivi des candidatures et nouvelles offres
 public/logo.svg, logo.png    logo (icone.svg : version simplifiée pour l'onglet)
+public/mail.js              message de candidature et de relance
 public/translate.js         traduction des descriptions étrangères
 public/vendor/bergamot/     moteur de traduction de Mozilla, copié sans modification
 public/account.js           fenêtre « Mon compte »
