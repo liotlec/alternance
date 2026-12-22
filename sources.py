@@ -412,7 +412,8 @@ class Source:
     scope = "fr"
     home = ""          # site de la source (attribution)
     needs = ""         # variables .env necessaires (affichage)
-    signup = ""        # page ou creer la cle gratuite
+    signup = ""        # page ou creer la cle
+    key_note = ""      # condition pour avoir la cle (payante, sur demande...)
     note = ""          # precision affichee dans la fenetre "Sources"
 
     def enabled(self):
@@ -441,6 +442,7 @@ class Source:
 class FranceTravail(Source):
     id, label, scope, home = "francetravail", "France Travail", "fr", "https://www.francetravail.fr"
     needs, signup = "FT_CLIENT_ID, FT_CLIENT_SECRET", "https://francetravail.io"
+    key_note = "Sur demande, réservé aux sites déjà en ligne"
     TOKEN_URL = "https://entreprise.francetravail.fr/connexion/oauth2/access_token?realm=%2Fpartenaire"
     BASE = "https://api.francetravail.io/partenaire/offresdemploi/v2"
     natures = {"apprentissage": "E2", "pro": "FS"}
@@ -722,6 +724,7 @@ class LaBonneAlternance(Source):
 class Adzuna(Source):
     label, home, needs = "Adzuna", "https://www.adzuna.fr", "ADZUNA_APP_ID, ADZUNA_APP_KEY"
     signup = "https://developer.adzuna.com"
+    key_note = "Payant : 25 essais gratuits, puis abonnement"
     BASE = "https://api.adzuna.com/v1/api/jobs"
     CONTRACT_FR = {"permanent": "CDI", "contract": "CDD / contrat", "full_time": "Temps plein", "part_time": "Temps partiel"}
     FR_KW = {"apprentissage": "alternance alternant apprentissage apprenti",

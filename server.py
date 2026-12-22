@@ -126,7 +126,7 @@ def status():
         for s in SOURCES:
             if s.scope == scope:
                 rows.append({"id": s.id, "label": s.label, "home": s.home, "live": s.enabled(),
-                             "needs": s.needs, "signup": s.signup, "note": s.note})
+                             "needs": s.needs, "signup": s.signup, "note": s.note, "keyNote": s.key_note})
         return rows
     # pays -> sources actives qui le couvrent (liste vide = il faut une cle Adzuna ou Jooble)
     coverage = {cc: [s.label for s in active_sources(base_params(scope="intl", country=cc))] for cc in COUNTRIES}

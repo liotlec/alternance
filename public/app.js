@@ -544,7 +544,7 @@
     const opt = ([c, n]) => `<option value="${esc(c)}">${esc(n)}</option>`;
     $("#country").innerHTML =
       (live.length ? `<optgroup label="Disponibles maintenant">${live.map(opt).join("")}</optgroup>` : "") +
-      (later.length ? `<optgroup label="Avec une clé gratuite (Adzuna, Jooble)">${later.map(opt).join("")}</optgroup>` : "");
+      (later.length ? `<optgroup label="Avec une clé (Adzuna, Jooble)">${later.map(opt).join("")}</optgroup>` : "");
     if (!state.countries[state.country]) state.country = (live[0] || later[0] || ["de"])[0];
     $("#country").value = state.country;
   }
@@ -890,7 +890,7 @@
     });
     if (state.lastSources.length && state.missing.length) {
       const n = state.missing.length;
-      chips.push(`<button type="button" class="src add" data-open-sources title="Sources activables avec une clé gratuite">${icon("plus")}${n} source${n > 1 ? "s" : ""} de plus</button>`);
+      chips.push(`<button type="button" class="src add" data-open-sources title="Sources activables avec une clé">${icon("plus")}${n} source${n > 1 ? "s" : ""} de plus</button>`);
     }
     el.innerHTML = chips.join("");
   }
@@ -965,7 +965,7 @@
       ? Object.entries(state.coverage).filter(([, v]) => v.length).map(([cc]) =>
         `<button type="button" class="chip-btn" data-country="${esc(cc)}">${icon(cc === "remote" ? "globe" : "pin")}${esc(state.countries[cc] || cc)}</button>`).join("")
       : "";
-    const text = `${state.scope === "intl" ? "Les offres de ce pays viennent d'Adzuna ou de Jooble." : "Aucune source France n'est configurée."} Ajoute une de ces clés gratuites dans <code>.env</code>, puis relance <code>lancer.bat</code> :`;
+    const text = `${state.scope === "intl" ? "Les offres de ce pays viennent d'Adzuna ou de Jooble." : "Aucune source France n'est configurée."} Ajoute une de ces clés dans <code>.env</code>, puis relance <code>lancer.bat</code> :`;
     const extra = (keys ? `<ul class="keys">${keys}</ul>` : "") +
       (avail ? `<p class="state-sub">Déjà disponible sans clé :</p><div class="state-actions">${avail}</div>` : "");
     return stateHtml("key", `Aucune source pour ${where} pour l'instant`, text, [], extra);
@@ -1280,7 +1280,7 @@
     const n = sum.live.length;
     dot.className = `dot ${n ? "live" : "err"}`;
     el.innerHTML = `<span class="dot ${n ? "live" : "err"}"></span><span><b>${n} source${n > 1 ? "s" : ""} active${n > 1 ? "s" : ""}</b> : ${sum.live.map((s) => (s.id === "studios" ? "studios de jeu vidéo" : s.id === "companies" ? "pages carrières d'entreprises" : esc(s.label))).join(", ") || "aucune"}</span>` +
-      (sum.off.length ? `<button type="button" class="link-btn" data-open-sources>+ ${sum.off.length} à activer gratuitement</button>` : "");
+      (sum.off.length ? `<button type="button" class="link-btn" data-open-sources>+ ${sum.off.length} à activer avec une clé</button>` : "");
   }
   function renderSourcesDialog() {
     const st = state.status, box = $("#sources-list");
@@ -1290,7 +1290,7 @@
         ? `<span class="src-state">${icon("check")}Active</span>`
         : s.signup ? `<a class="btn btn-sm" href="${esc(s.signup)}" target="_blank" rel="noopener">Créer une clé${icon("arrow-up-right")}</a>` : "";
       const sub = s.note ? esc(s.note)
-        : s.live ? (s.needs ? "Clé configurée" : "Sans clé, toujours active") : `À ajouter dans .env : <code>${esc(s.needs)}</code>`;
+        : s.live ? (s.needs ? "Clé configurée" : "Sans clé, toujours active") : `${s.keyNote ? `${esc(s.keyNote)}<br>` : ""}À ajouter dans .env : <code>${esc(s.needs)}</code>`;
       return `<li><span class="dot${s.live ? " live" : ""}"></span><div><b>${s.id === "studios" ? "Studios de jeu vidéo" : esc(s.label)}</b><small>${sub}</small></div>${right}</li>`;
     };
     box.innerHTML = [["France", st.sources.fr], ["International", st.sources.intl], ["Jeu vidéo", st.sources.game || []]]
