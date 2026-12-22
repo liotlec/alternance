@@ -2,7 +2,7 @@
 
 # liotlec alternative : trouve ton alternance
 
-Moteur de recherche d'alternances au design moderne : thème sombre ou clair (selon ton système, ou bouton en haut à droite),
+Moteur de recherche d'alternances installé au bureau d'un petit rat dev : thème sombre ou clair (selon ton système, ou bouton en haut à droite),
 liste d'offres et **panneau de détail** côte à côte sur ordinateur, détail en feuille coulissante sur mobile.
 Il **regroupe les offres de 11 sources** en une seule recherche :
 
@@ -144,7 +144,9 @@ sources.py                  une classe par source + référentiels (domaines, pa
 accounts.py                 comptes : inscription, connexion, profil, CV, favoris, suivi (SQLite)
 data/                       données des comptes, créé tout seul, jamais publié
 public/index.html           page
-public/style.css            design (clair / sombre, responsive)
+public/style.css            structure des pages (clair / sombre, responsive)
+public/bureau.css           habillage « bureau du rat » : couleurs du logo, décor, animations
+public/bureau.js            réactions du rat et de la lampe
 public/app.js               recherche, autocomplétion, filtres, favoris, panneau de détail, rendu
 public/track.js             suivi des candidatures et nouvelles offres
 public/logo.svg, logo.png    logo (icone.svg : version simplifiée pour l'onglet)
