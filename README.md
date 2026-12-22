@@ -67,7 +67,7 @@ Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses ma
 | **Adzuna** | France + 13 pays | `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` ([developer.adzuna.com](https://developer.adzuna.com)) | Agrégateur de nombreux sites d'emploi |
 | **Jooble** | France + pays avec une clé | `JOOBLE_KEY_FR`, `JOOBLE_KEY_DE`… (une clé par pays) | Autre grand agrégateur |
 | **Arbeitnow** | Allemagne surtout, Europe + télétravail | aucune | Werkstudent, Praktikum, Ausbildung… |
-| **Himalayas** | 15 pays + télétravail | aucune | Stages et postes débutants à distance, pays par pays |
+| **Himalayas** | 14 pays + télétravail | aucune | Stages et postes débutants à distance, pays par pays |
 | **Jobicy** | Télétravail | aucune | Une centaine d'offres à distance, surtout visibles avec « Tous postes » |
 | **Remotive** | Télétravail | aucune | Offres 100 % à distance (seulement une dizaine dans l'API gratuite) |
 | **Studios** | Jeu vidéo | aucune | Offres publiées par 23 studios sur leur page carrières (SmartRecruiters, Greenhouse, Lever, Ashby) |
