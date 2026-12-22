@@ -157,7 +157,7 @@
 
   /* ================================================================ theme */
   const THEME_KEY = "liotlec:theme";
-  const syncThemeMeta = () => $('meta[name="theme-color"]').setAttribute("content", root.dataset.theme === "light" ? "#f4f4f9" : "#07070b");
+  const syncThemeMeta = () => $('meta[name="theme-color"]').setAttribute("content", root.dataset.theme === "light" ? "#c6e6e1" : "#1e3049");
   $("#theme-toggle").addEventListener("click", (e) => {
     const next = root.dataset.theme === "light" ? "dark" : "light";
     try { localStorage.setItem(THEME_KEY, next); } catch { /* stockage indisponible */ }

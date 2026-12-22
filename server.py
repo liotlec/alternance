@@ -238,6 +238,7 @@ class Handler(AccountRoutes, BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     # Sous Windows, deux serveurs pourraient sinon ecouter sur le meme port : l'ancien continuerait a repondre
     allow_reuse_address = os.name != "nt"
+    request_queue_size = 64      # 5 par defaut : le navigateur ouvre plus de connexions que ca, et Windows refusait les autres
 
 
 if __name__ == "__main__":
