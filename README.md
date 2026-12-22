@@ -1,4 +1,4 @@
-<img src="public/logo.svg" width="120" alt="Logo : un petit rat à lunettes et capuche, enroulé autour d'une bille de code">
+<img src="public/logo.svg" width="120" alt="Logo : un petit rat qui fait un clin d'œil, ses yeux forment l'invite de terminal &gt;_">
 
 # liotlec alternative : trouve ton alternance
 
