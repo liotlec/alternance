@@ -156,7 +156,7 @@ body:has(#progress.on) .res-rat { animation: rat-dig .22s ease-in-out infinite a
 .d-wrap { padding-top: 34px; }
 .d-card, .fact { border-radius: 10px; background: var(--chip); border-color: transparent; }
 .d-card h3, .fact span, .src-group h3 { font-size: 13.5px; letter-spacing: 0; text-transform: none; }
-.d-empty-art { width: 116px; height: 116px; background: url("/logo.svg") center / contain no-repeat; } .d-empty-art span { display: none; }
+.d-empty-art { width: 116px; height: 116px; background: url("/logo.svg?v=clin-d-oeil") center / contain no-repeat; } .d-empty-art span { display: none; }
 .dialog, :root[data-theme="dark"] .dialog { border-radius: 14px; background: var(--bg-elev); }
 .footer { border-top-color: var(--line-2); } body.is-home .footer { margin-top: 54px; }
 
