@@ -1,4 +1,4 @@
-<img src="public/logo.svg" width="120" alt="Logo : un petit rat programmeur à lunettes derrière son ordinateur">
+<img src="public/logo.svg" width="120" alt="Logo : un petit rat programmeur à lunettes, en sweat à capuche, avec son ordinateur et son café">
 
 # liotlec alternative : trouve ton alternance
 
