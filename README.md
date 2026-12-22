@@ -83,7 +83,7 @@ Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses ma
 |---|---|---|---|
 | **France Travail** | France | `FT_CLIENT_ID` + `FT_CLIENT_SECRET` ([francetravail.io](https://francetravail.io)) | Offres d'apprentissage et de contrats pro, souvent avec **téléphone / mail**. Accès sur demande, réservé aux services déjà en ligne |
 | **La bonne alternance** | France | `LBA_API_KEY` ([api.apprentissage.beta.gouv.fr](https://api.apprentissage.beta.gouv.fr/compte/profil)) | Offres d'alternance de plusieurs partenaires, plus des **entreprises qui recrutent en candidature spontanée** |
-| **Entreprises** | France | aucune | Alternances et stages publiés par 118 employeurs sur leur page carrières : grands groupes (Airbus, Renault, Valeo, Alstom, Air Liquide, Sanofi…), recherche (CEA), numérique et cyber (Sopra Steria, Atos, Amadeus, Almond, Datadog…) |
+| **Entreprises** | France | aucune | Alternances et stages publiés par 175 employeurs sur leur page carrières : grands groupes (Airbus, Thales, Orange, EDF, Air France, Renault, Sanofi…), recherche (CEA, ASNR, CSTB), numérique et cyber (Sopra Steria, Atos, Criteo, Doctolib, Scaleway, Datadog…) |
 | **Adzuna** | France + 13 pays | `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` ([developer.adzuna.com](https://developer.adzuna.com)) | Agrégateur de nombreux sites d'emploi. **Payant** : 25 appels d'essai, puis abonnement |
 | **Jooble** | France + pays avec une clé | `JOOBLE_KEY_FR`, `JOOBLE_KEY_DE`… (une clé par pays) | Autre grand agrégateur |
 | **Arbeitnow** | Allemagne surtout, Europe + télétravail | aucune | Werkstudent, Praktikum, Ausbildung… |

@@ -304,7 +304,8 @@ NOT_42 = _rx(
     r"(ingenieur\S*|technicien\S*|charge\S*) (en |de |du )?developpement (de |des )?(nouveaux )?(produits?|procedes?)\b(?!.*(logiciel|software|web))",
     r"(corporate|talent|people|organi[sz]ational|product|clinical|drug|process|partnerships?) development\b(?!.*(software|engineer))",
     r"\bai (trainer|training project)", r"bilingual", r"\btutor", r"puzzle", r"translat", r"linguist",      # missions en ligne a la tache
-    r"\bachats?\b", r"reparat", r"3d industriel", r"dessinat", r"\bbim\b", r"projeteu", r"scrum master", r"product manager", r"chef de produit")
+    r"\bachats?\b", r"reparat", r"3d industriel", r"dessinat", r"\bbim\b", r"projeteu", r"scrum master", r"product manager", r"chef de produit",
+    r"jurist", r"auditeur", r"escape game", r"reseaux? electrique", r"developpement (des |de )?competences", r"\bseo\b")
 
 
 # Dans le jeu video, un titre peut contenir un mot technique sans etre un poste de dev :
@@ -1134,6 +1135,7 @@ LEVELS_FR = {"entry level": "Débutant accepté", "associate": "Junior ou confir
 
 _GAME_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="jeu-video")   # details, geocodage
 _LOAD_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="studios")     # listes d'offres des studios
+_TEXT_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="textes")      # textes complets charges d'avance
 
 
 def countries_in(*texts):
@@ -1172,12 +1174,33 @@ def french_city(text):
 def tidy_city(text):
     """Ville telle qu'on l'ecrit : "LILLE" -> "Lille", "Puteaux La Défense" -> "Puteaux", "AL Paris HO" (siege) -> "Paris"."""
     city = re.sub(r"^AL\s+|\s+HO$|(?<=\w)\s+La Défense$", "", " ".join(str(text or "").split()))
+    city = re.sub(r"(?i)^(paris|lyon|marseille)\s+\d+\s*(er|e|[èe]me)?$|^(elancourt|massy)\s.*", lambda m: m.group(1) or m.group(3), city)
+    if fold(city) == "vlizy villacoublay":      # accents perdus dans l'adresse de l'offre
+        city = "Vélizy-Villacoublay"
     return city.title() if city.isupper() else city
+
+
+def city_in_address(text):
+    """Ville d'une adresse : "8 allée X 87280 limoges" -> "Limoges", "Toulouse - La Barigoude" -> "Toulouse"."""
+    text = " ".join(str(text or "").split())
+    m = re.search(r"\b\d{5}\s+([^\d,;()]+)", text)
+    if m:
+        text = re.sub(r"(?i)\s+cedex\b.*", "", m.group(1)).strip()
+    elif re.search(r"(?i)\d|\b(rue|avenue|av|allee|allée|place|boulevard|bd|site|centre)\b", text):
+        return ""                       # adresse sans ville reconnaissable
+    city = tidy_city(re.split(r"\s+-\s+", text)[0])
+    return city.title() if city.islower() else city
+
+
+# lieux qui ne sont pas des communes (ou plus) -> commune
+CITY_OF = {"aubevoye": "Le Val d'Hazey", "sophia antipolis": "Valbonne", "sophia-antipolis": "Valbonne", "la defense": "Puteaux",
+           "becon les bruyeres": "Courbevoie", "roissy siege": "Roissy-en-France", "roissy charles de gaulle": "Roissy-en-France"}
 
 
 def geocode_fr(city, dep=""):
     """Centre d'une commune francaise (geo.api.gouv.fr), garde en memoire."""
-    city = re.sub(r"(?i)-lez-", "-lès-", {"aubevoye": "Le Val d'Hazey"}.get(fold(city), city))
+    city = re.sub(r"(?i)^france\s*-\s*|(?<!-en)\s*[,-]\s*france$", "", city).replace("sss", "ss")
+    city = re.sub(r"(?i)-lez-", "-lès-", CITY_OF.get(fold(city), city))
     params = {"nom": city, "fields": "centre", "boost": "population", "limit": 1}
     if re.fullmatch(r"\d{2,3}|2[AB]", dep):
         params["codeDepartement"] = dep
@@ -1348,6 +1371,29 @@ def game_offer(r, fr, sector="Jeu vidéo"):
         contact={"name": "", "phone": "", "email": "", "applyUrl": r["url"]})
 
 
+_slow, _refused = {}, {}      # site Workday -> sa file d'attente ; -> heure de son dernier refus
+
+
+def fill_later(r):
+    """fill_details en arriere-plan. Les sites Workday limitent le nombre de lectures : une offre a la fois par employeur,
+    et on s'arrete des que l'un d'eux refuse. Les textes manquants sont lus quand l'offre est affichee."""
+    if r["detail"][0] != "wd":
+        return _TEXT_POOL.submit(fill_details, r)
+    host = r["detail"][1].split("/")[0]
+    if host not in _slow:
+        _slow[host] = ThreadPoolExecutor(max_workers=1, thread_name_prefix=host)
+    _slow[host].submit(fill_slowly, r, host)
+
+
+def fill_slowly(r, host):
+    if r["desc"] or time.time() - _refused.get(host, 0) < 1800:
+        return
+    fill_details(r)
+    if not r["desc"]:
+        _refused[host] = time.time()
+    time.sleep(2)
+
+
 # --------------------------------------------------------------------------- pages carrieres des studios
 
 STUDIOS = [   # nom, outil de recrutement, identifiant public, recrute (parfois) en France
@@ -1482,7 +1528,7 @@ class CareerPages(Source):
             return out
         for (param, raw), ids in kinds.items():
             offset, total = 0, 1
-            while offset < min(total, 400):
+            while offset < min(total, 800):
                 d = ask({country: [cls.WD_FRANCE], param: ids}, offset)
                 total = d.get("total") or total if offset == 0 else total
                 for j in d.get("jobPostings") or []:
@@ -1562,12 +1608,39 @@ class CareerPages(Source):
             for it in rss_items(http_text(f"https://{host}/handlers/offerRss.ashx?LCID=1036&{feed}", ttl=0, name=name), name):
                 cats, link = [" ".join((c.text or "").split()) for c in it.findall("category")], it.findtext("link") or ""
                 ref = re.search(r"idOffre=(\d+)", link)
-                city = tidy_city(cats[-1]) if len(cats) > 2 else ""
+                title = (it.findtext("title") or "").strip()
+                if name == "EDF" and title.startswith("FRA-REC"):      # offres de Framatome, qui a son propre site
+                    continue
+                city = city_in_address(cats[-1]) if len(cats) > 2 else ""
                 out[link] = game_record(
-                    id=f"ts-{host}-{ref.group(1) if ref else link}", title=re.sub(r"^\d{4}-\d+\s*-\s*", "", (it.findtext("title") or "").strip()),
+                    id=f"ts-{host}-{ref.group(1) if ref else link}", title=re.sub(r"^(\d{4}-\d+|[A-Z][A-Z0-9/]*/[A-Z0-9/-]*\d{3,})\s*-\s*", "", title),
                     date=rss_date(it), raw=next((c for c in cats if ALT_RX.search(fold(c)) or STAGE_RX.search(fold(c))), ""),
-                    dept=cats[0] if len(cats) > 2 else "", codes={"fr"}, place=city, city_fr=city, url=link, desc=strip_html(it.findtext("description")))
+                    dept=re.split(r"(?<!F)/(?!H\b)", cats[0])[-1].strip() if len(cats) > 2 else "", codes={"fr"}, place=city, city_fr=city, url=link, desc=strip_html(it.findtext("description")))
         return list(out.values())
+
+    _ts_city = {}               # adresse de l'offre -> (lieu affiche, ville)
+
+    def talentsoft_city(self, r):
+        """Le flux ne dit pas toujours ou est le poste : on le lit sur la page de l'offre (une seule fois)."""
+        if r["url"] not in self._ts_city:
+            try:
+                page = http_text(r["url"], ttl=0, name=r["company"])
+            except ApiError:
+                return
+            towns = [t for t in re.findall(r'"addressLocality"\s*:\s*"([^"]*)"', page) if t and "SPÉCIFIÉ" not in t]
+            area, own = (strip_html((re.search(rf'(?is)id="fldlocation_{f}"[^>]*>(.*?)</', page) or ["", ""])[1])
+                         for f in ("location_geographicalareacollection", "customcodetablevalue1"))
+            last = area.split(",")[-1].strip()                      # "France, Ile-de-France, Hauts-de-Seine (92)"
+            if towns or (own and r["company"] == "Framatome"):
+                city = city_in_address((towns or [own])[0])
+                place = city
+            else:
+                region = "," in area and (re.search(r"\(\d\w\)$", last) or countries_in(area.split(",")[-2]))
+                place, city = last, "" if region and fold(last) not in CITY_OF else re.sub(r"\s*\(.*", "", last)
+            self._ts_city[r["url"]] = place, city
+        r["place"], r["city_fr"] = self._ts_city[r["url"]]
+        r["where"] = fold(r["place"])
+        r["body"] += " " + r["where"]
 
     def home_of(self, ats, key):
         if ats == "wd":
@@ -1583,6 +1656,8 @@ class CareerPages(Source):
             for r in recs:
                 r["company"], r["home"] = name, self.home_of(ats, key)
                 r["head"], r["body"] = f"{r['head']} {fold(name)}", f"{r['body']} {fold(name)}"
+                if ats == "ts" and not r["place"]:
+                    self.talentsoft_city(r)
             self._errors.pop(key, None)
         except Exception as e:   # injoignable : on garde l'ancienne liste et on reessaie dans 5 minutes
             recs, ttl = (self._boards.get(key) or (0, []))[1], 300
@@ -1591,7 +1666,7 @@ class CareerPages(Source):
         # postes en France : textes complets charges d'avance, pour chercher "C++" ou "Python" dans l'annonce
         for r in recs:
             if r["tech"] and "fr" in r["codes"] and r["detail"] and not r["desc"]:
-                _GAME_POOL.submit(fill_details, r)
+                fill_later(r)
         return recs
 
     def _load(self, studio):
@@ -1638,6 +1713,14 @@ class GameStudios(CareerPages):
 
 # --------------------------------------------------------------------------- pages carrieres des entreprises tech
 
+def talentsoft_key(site, contracts, fields="", country=""):
+    """Flux RSS d'un site Talentsoft : chaque contrat (alternance, stage), seul puis croise avec les metiers du numerique
+    (un flux ne donne que les 20 dernieres offres). Numeros : page "Tous les flux RSS" du site."""
+    end = f"&Rss_JobCountry={country}" if country else ""
+    feeds = [f"Rss_Contract={c}{extra}{end}" for c in contracts.split() for extra in ["", *(f"&Rss_{f}" for f in fields.split())]]
+    return f"{site}.talent-soft.com?" + ";".join(feeds)
+
+
 COMPANIES = [   # nom, outil de recrutement, identifiant public : elles recrutent toutes en France
     ("Airbus", "wd", "ag.wd3/Airbus"), ("Renault Group", "wd", "alliancewd.wd3/renault-group-careers"), ("Valeo", "wd", "valeo.wd3/valeo_jobs"),
     ("Air Liquide", "wd", "airliquidehr.wd3/AirLiquideExternalCareer"), ("Sanofi", "wd", "sanofi.wd3/SanofiCareers"),
@@ -1646,6 +1729,34 @@ COMPANIES = [   # nom, outil de recrutement, identifiant public : elles recruten
     ("CEA", "ts", "www.emploi.cea.fr?Rss_Contract=1292;Rss_Contract=579&Rss_Profile=1898;Rss_Contract=579&Rss_Profile=1909;"
                   "Rss_Contract=579&Rss_Profile=1908;Rss_Contract=579"),
     ("Matmut", "ts", "recrutement.matmut.fr?Rss_Contract=4536;Rss_Contract=4542"), ("MAIF", "ts", "recrutement.maif.fr?Rss_Contract=3599;Rss_Contract=3434"),
+    ("EDF", "ts", talentsoft_key("edf-recrute", "34948 34952", "Specialisation=35015 Specialisation=35001 Specialisation=35002 Specialisation=35024")),
+    ("Enedis", "ts", talentsoft_key("enedis-recrute", "34948 34952", "JobFamily=35124")),
+    ("Framatome", "ts", talentsoft_key("framatome-career", "13109", "JobFamily=12969", "79")),
+    ("Orange", "ts", talentsoft_key("orange-career", "4653 4655", "JobFamily=4417 JobFamily=4418")),
+    ("Air France", "ts", talentsoft_key("airfrance-recrute", "3441 3442", "JobFamily=3387 JobFamily=3377")),
+    ("Groupe ADP", "ts", talentsoft_key("groupeadp-recrute", "10417 10418", "JobFamily=11933")),
+    ("Sagemcom", "ts", talentsoft_key("sagemcom-career", "3667 3663", "JobFamily=3410")),
+    ("Geodis", "ts", talentsoft_key("geodis-recrute", "20982", "Profile=20886", "12880")),
+    ("Fnac Darty", "ts", talentsoft_key("fnacdarty-recrute", "2094 2097", "JobFamily=2678")),
+    ("Groupama", "ts", talentsoft_key("groupama-recrute", "657 656", "JobFamily=339")),
+    ("Macif", "ts", talentsoft_key("macif-career", "7291 7288", "JobFamily=7635")),
+    ("MGEN", "ts", talentsoft_key("mgen-career", "11628 11627", "JobFamily=6947 JobFamily=13338 JobFamily=13339")),
+    ("AP-HP", "ts", talentsoft_key("aphp-career", "3521 3524", "JobFamily=4393")),
+    ("ASNR", "ts", talentsoft_key("asnr-career", "3543 3479", "JobFamily=3590 JobFamily=3599 JobFamily=3600")),
+    ("CSTB", "ts", talentsoft_key("cstb-recrute", "1292 579")), ("BRGM", "ts", talentsoft_key("brgm-recrute", "1314 561", "JobFamily=1457 JobFamily=1377")),
+    ("Lynred", "ts", talentsoft_key("lynred-career", "3425 2758 2760")),
+    ("Thales", "wd", "thales.wd3/Careers"), ("Criteo", "wd", "criteo.wd3/Criteo_Career_Site"), ("Chanel", "wd", "cc.wd3/ChanelCareers"),
+    ("Pernod Ricard", "wd", "pernodricard.wd3/pernod-ricard"), ("Salesforce", "wd", "salesforce.wd12/External_Career_Site"),
+    ("EssilorLuxottica", "sf", "careers.essilorluxottica.com"), ("OPmobility", "sf", "careers.opmobility.com"),
+    ("Niji", "tt", "niji"), ("SiPearl", "tt", "sipearl"), ("Symbio", "tt", "symbio"), ("HarfangLab", "tt", "harfanglab"), ("Pasqal", "tt", "pasqal"),
+    ("Aqemia", "tt", "aqemia"), ("Prophesee", "tt", "prophesee"), ("Consort Group", "tt", "consortgroup"), ("Softway Medical", "tt", "softwaymedical"),
+    ("Botify", "tt", "botify"), ("Payplug", "tt", "payplug"), ("Ringover", "tt", "ringover"), ("Meilisearch", "tt", "meilisearch"),
+    ("Netatmo", "sr", "Netatmo"), ("Akuo", "sr", "Akuo"), ("Alter Solutions", "sr", "AlterSolutions"), ("Meilleurtaux", "sr", "Meilleurtaux"),
+    ("Decathlon Technology", "gh", "decathlontechnology"), ("Anthropic", "gh", "anthropic"),
+    ("Outsight", "lever", "outsight"), ("Alice & Bob", "lever", "alice-bob"), ("Loft Orbital", "lever", "loftorbital"), ("Equativ", "lever", "equativ"),
+    ("Scaleway", "lever", "scaleway"), ("Ekimetrics", "lever", "ekimetrics"), ("Younited", "lever", "younited"), ("Vestiaire Collective", "lever", "vestiairecollective"),
+    ("Doctolib", "ashby", "doctolib"), ("The Exploration Company", "ashby", "the-exploration-company"), ("Helsing", "ashby", "helsing"),
+    ("Yubo", "ashby", "yubo"), ("Comand AI", "ashby", "comand-ai"), ("SeLoger", "ashby", "seloger"),
     ("Almond", "tt", "almond"), ("GitGuardian", "tt", "gitguardian"), ("Stormshield", "tt", "stormshield"), ("Wallix", "tt", "wallix"),
     ("Yousign", "tt", "yousign"), ("Deezer", "tt", "deezer"), ("PayFit", "tt", "payfit"), ("Converteo", "tt", "converteo"),
     ("Adeo", "tt", "adeo"), ("Exotrail", "tt", "exotrail"), ("Ornikar", "tt", "ornikar"), ("Skello", "tt", "skello"),
@@ -1678,11 +1789,11 @@ COMPANIES = [   # nom, outil de recrutement, identifiant public : elles recruten
 class TechCompanies(CareerPages):
     """Alternances (et stages, si demandes) des employeurs tech. Le reste (CDI...) n'est pas garde en memoire."""
     id, label, scope = "companies", "Entreprises", "fr"
-    boards = COMPANIES
-    note = "Pages carrières de " + ", ".join(s[0] for s in COMPANIES[:6]) + f"… ({len(COMPANIES)} entreprises)"
+    boards = sorted(COMPANIES, key=lambda s: ("ts", "wd", "sf", "tt", "ashby", "lever", "gh", "sr").index(s[1]))   # les plus longues d'abord
+    note = "Pages carrières de " + "Airbus, Thales, Orange, EDF, Renault Group, Air France" + f"… ({len(COMPANIES)} entreprises)"
     TTL, SR_COUNTRY = 6 * 3600, "fr"
     WAIT = 6               # secondes : on n'attend pas la fin du premier chargement
-    loaders = ThreadPoolExecutor(max_workers=10, thread_name_prefix="entreprises")
+    loaders = ThreadPoolExecutor(max_workers=20, thread_name_prefix="entreprises")
 
     def covers(self, p):
         return p["scope"] == "fr"          # les studios de jeu video ont leur propre source
@@ -1693,6 +1804,9 @@ class TechCompanies(CareerPages):
     def keep(self, r):
         t = fold(r["title"])
         if self.CONFIRMED.search(t) and not (ALT_RX.search(t) or STAGE_RX.search(t)):
+            return False
+        years = re.findall(r"\b20\d\d\b", r["title"])
+        if years and int(max(years)) < datetime.now().year:      # "Alternance - Septembre 2023", jamais retiree du site
             return False
         r["tech"] = "fr" in r["codes"] and is_42(r["title"]) and (r["alt"] or r["stage"]) and not r["spont"]
         return r["tech"]

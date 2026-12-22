@@ -1142,7 +1142,8 @@
       ${track.cardHtml(o)}
       ${dossierHtml(o)}
       ${facts.length ? `<section class="d-facts">${facts.map(([k, v, ic]) => `<div class="fact">${icon(ic)}<div><span>${k}</span><b>${esc(v)}</b></div></div>`).join("")}</section>` : ""}
-      ${o.description ? `<section class="d-card"><h3>${icon("info")}Description</h3><div data-desc>${translate.html(o)}</div></section>` : ""}
+      ${o.description ? `<section class="d-card"><h3>${icon("info")}Description</h3><div data-desc>${translate.html(o)}</div></section>`
+        : firm ? `<section class="d-card"><h3>${icon("info")}Description</h3><p class="d-note">Le site de l'entreprise n'a pas donné le texte cette fois : lis l'annonce complète avec le bouton « Postuler ».</p></section>` : ""}
       <footer class="d-foot">${map}${o.url && via ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">Annonce sur ${esc(via)}${icon("arrow-up-right")}</a>` : ""}</footer>
     </div>`;
   }
