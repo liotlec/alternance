@@ -163,7 +163,7 @@ body:has(#progress.on) .res-rat { animation: rat-dig .22s ease-in-out infinite a
   .detail { border-width: 9px 9px 0; border-radius: 16px 16px 0 0; } .detail::after { display: none; }
 }
 @media (max-width: 860px) {
-  .cal { width: 108px; } .cal > span:first-child { font-size: 12.5px; } .cal b { font-size: 27px; } .cal small { display: block; padding: 0 6px; font-size: 12px; line-height: 1.25; }
+  .cal { width: 108px; margin-top: -30px; } .cal > span:first-child { font-size: 12.5px; } .cal b { font-size: 27px; } .cal small { display: block; padding: 0 6px; font-size: 12px; line-height: 1.25; }
   .rat { width: 172px; } .lamp { width: 74px; } body.is-home .shell { column-gap: 12px; }
 }
 @media (max-width: 760px) {
