@@ -1,7 +1,7 @@
 /* liotlec alternative · compte (inscription, profil, recherche enregistree, CV) */
 (() => {
   "use strict";
-  const { $, $$, icon, esc, debounce, initials, hashStr, fmtInt, fetchCommunes, locLabel, DOMAIN_META, DISTANCES, setAccount, searchWith } = window.liotlec;
+  const { $, $$, icon, esc, debounce, initials, hashStr, fmtInt, fetchCommunes, locLabel, DOMAIN_META, DISTANCES, setAccount, searchWith, alerts } = window.liotlec;
 
   const API = "/api/account";
   const MAX_CV = 5 * 1024 * 1024;
@@ -89,6 +89,7 @@
       [me.cv, "ajoute ton CV", "cv"], [p.lastName, "ajoute ton nom", "profile"], [p.phone, "ajoute ton téléphone", "profile"],
       [p.skills, "ajoute tes compétences", "profile"], [p.github || p.linkedin || p.website, "ajoute un lien (GitHub, LinkedIn…)", "profile"],
       [p.about, "présente-toi en quelques lignes", "profile"], [me.prefs, "enregistre ta recherche", "search"],
+      [!me.alerts || me.alerts.list.length, "crée une alerte", "alerts"],
     ];
   }
   function headHtml() {
@@ -121,7 +122,7 @@
       ${field("school", "École", p.school, { max: 80, ph: "42" })}
       ${select("start", "Début souhaité", startOptions(p.start), p.start)}
       ${field("rhythm", "Rythme", p.rhythm, { max: 80, ph: "Ex. 3 semaines / 1 semaine" })}
-      ${field("skills", "Compétences", p.skills, { max: 400, wide: true, ph: "C, C++, Python, Docker, Git…" })}
+      ${field("skills", "Compétences", p.skills, { max: 400, wide: true, hint: "servent au score « fait pour toi »", ph: "C, C++, Python, Docker, Git…" })}
       ${field("languages", "Langues", p.languages, { max: 200, wide: true, ph: "Français, anglais B2…" })}
       ${field("github", "GitHub", p.github, { max: 200, wide: true, ph: "github.com/ton-pseudo", mode: "url" })}
       ${field("linkedin", "LinkedIn", p.linkedin, { max: 200, wide: true, ph: "linkedin.com/in/ton-nom", mode: "url" })}
@@ -232,13 +233,13 @@
       <section class="acc-block"><h3>Mot de passe</h3><form class="f-grid" data-form="password">
         <input type="email" class="vh" value="${esc(me.user.email)}" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
         ${password("current", "Actuel", "current-password", false)}${password("password", "Nouveau", "new-password", false)}${submit("Changer le mot de passe", "key")}</form></section>
-      <section class="acc-block"><h3>Supprimer le compte</h3><p class="d-note">Ton profil, ton CV, tes favoris et ton suivi de candidatures seront effacés de ce PC, sans retour en arrière.</p><form class="f-grid" data-form="delete">
+      <section class="acc-block"><h3>Supprimer le compte</h3><p class="d-note">Ton profil, ton CV, tes favoris, tes alertes et ton suivi de candidatures seront effacés de ce PC, sans retour en arrière.</p><form class="f-grid" data-form="delete">
         ${password("current", "Mot de passe actuel", "current-password")}
         <div class="f-foot wide"><button class="btn danger" data-confirm="delete">Supprimer mon compte</button><p class="f-msg" role="status"></p></div></form></section>
       <button type="button" class="btn acc-out" data-logout>${icon("logout")}Me déconnecter</button>`;
 
   /* ================================================================ affichage */
-  const TABS = { profile: ["Profil", profileHtml], search: ["Recherche", searchHtml], cv: ["CV", cvHtml], security: ["Compte", securityHtml] };
+  const TABS = { profile: ["Profil", profileHtml], search: ["Recherche", searchHtml], alerts: ["Alertes", () => alerts.tabHtml()], cv: ["CV", cvHtml], security: ["Compte", securityHtml] };
   let tab = "profile";
   function render() {
     if (!ready || problem) {
@@ -267,6 +268,14 @@
     if (panel) $(`#panel-${panel}`).innerHTML = TABS[panel][1]();
   }
 
+  // onglet Alertes redessine quand elles changent
+  window.liotlec.refreshAlerts = (data) => {
+    if (!me) return;
+    me.alerts = data;
+    if ($(".acc-head", body)) refresh("alerts");
+  };
+  window.liotlec.openAccount = (where) => open(where);
+  window.liotlec.api = api;
   function open(where) {
     if (where in TABS) tab = where;
     if (where === "login" || where === "register") authMode = where;

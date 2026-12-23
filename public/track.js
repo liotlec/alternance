@@ -67,7 +67,7 @@ window.liotlecTrack = ({ icon, esc, toast, changed }) => {
     const t = items.get(offer.id), today = days.today();
     const sent = status === "todo" ? "" : t?.sent || (status === "sent" ? today : "");
     const date = status === "todo" || status === "interview" ? "" : status === "sent" ? sent : today;
-    const slim = t?.offer || { ...offer, description: String(offer.description || "").slice(0, 6000) };
+    const slim = t?.offer || { ...offer, match: undefined, description: String(offer.description || "").slice(0, 6000) };
     put(offer.id, { id: offer.id, offer: slim, note: t?.note || "", status, sent, date });
     const say = { todo: "Ajoutée à ton suivi", sent: `Envoyée : rappel de relance ${days.near(days.add(date || today, REMIND))}`,
       followed: "Relance notée", interview: "Entretien décroché : note la date", yes: "Bravo, candidature acceptée !", no: "Réponse notée" };

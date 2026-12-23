@@ -1,5 +1,5 @@
 """
-liotlec alternative - comptes : profil, preferences de recherche, CV, favoris et suivi des candidatures.
+liotlec alternative - comptes : profil, preferences de recherche, CV, favoris, suivi des candidatures et alertes.
 
 - Tout reste sur ce PC, dans data/liotlec.db (SQLite). Ce dossier n'est jamais publie (.gitignore).
 - Mots de passe : seule une empreinte scrypt est gardee, on ne peut pas retrouver le mot de passe.
@@ -48,6 +48,15 @@ CREATE TABLE IF NOT EXISTS track (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   offer_id TEXT NOT NULL, offer TEXT NOT NULL, status TEXT NOT NULL, sent TEXT NOT NULL, date TEXT NOT NULL,
   note TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY (user_id, offer_id));
+CREATE TABLE IF NOT EXISTS alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, search TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created REAL NOT NULL,
+  checked REAL NOT NULL DEFAULT 0, sources TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS alert_seen (
+  alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY (alert_id, key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS alert_hits (
+  alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE, offer_id TEXT NOT NULL, offer TEXT NOT NULL,
+  found REAL NOT NULL, read INTEGER NOT NULL, PRIMARY KEY (alert_id, offer_id));
 """
 
 
@@ -223,8 +232,9 @@ def describe(con, user):
     favs = con.execute("SELECT offer FROM favs WHERE user_id = ? ORDER BY added, rowid", (user["id"],)).fetchall()
     track = con.execute("SELECT * FROM track WHERE user_id = ? ORDER BY added, rowid", (user["id"],)).fetchall()
     prefs = json.loads(user["prefs"])
+    import alerts               # ici seulement : alerts.py a besoin de ce fichier
     return {"user": {"email": user["email"], "created": user["created"]}, "profile": json.loads(user["profile"]),
-            "prefs": prefs or None, "cv": dict(cv) if cv else None, "favs": [json.loads(f["offer"]) for f in favs],
+            "prefs": prefs or None, "alerts": alerts.summary(con, user["id"]), "cv": dict(cv) if cv else None, "favs": [json.loads(f["offer"]) for f in favs],
             "track": [{"id": t["offer_id"], "offer": json.loads(t["offer"]), **{k: t[k] for k in ("status", "sent", "date", "note")}}
                       for t in track]}
 
@@ -461,6 +471,9 @@ class AccountRoutes:
         elif (method, action) in (("POST", "favs"), ("POST", "track")):
             (change_favs if action == "favs" else change_track)(user, self.read_json())
             return self.send_json({"ok": True})
+        elif action.split("/")[0] == "alerts":
+            import alerts               # ici seulement : alerts.py a besoin de ce fichier
+            return self.send_json(alerts.route(user, method, action, self.read_json))
         elif (method, action) == ("POST", "email"):
             change_email(user, self.read_json())
         elif (method, action) == ("POST", "password"):

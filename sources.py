@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -48,7 +48,10 @@ def env(name):
 
 
 def fold(s):
-    s = unicodedata.normalize("NFD", str(s or "").lower())
+    s = str(s or "")
+    if s.isascii():             # cas le plus frequent, bien plus rapide
+        return s.lower()
+    s = unicodedata.normalize("NFD", s.lower())
     return "".join(c for c in s if unicodedata.category(c) != "Mn")
 
 
@@ -217,6 +220,8 @@ def within(o, p):
 
 
 def page_slice(items, page):
+    if page is None:            # toutes les offres d'un coup : tri "faites pour toi", alertes
+        return {"total": len(items), "hasMore": False, "offers": items}
     start = page * PAGE_SIZE
     return {"total": len(items), "hasMore": start + PAGE_SIZE < len(items),
             "offers": items[start:start + PAGE_SIZE]}
@@ -416,6 +421,7 @@ class Source:
     signup = ""        # page ou creer la cle
     key_note = ""      # condition pour avoir la cle (payante, sur demande...)
     note = ""          # precision affichee dans la fenetre "Sources"
+    paged = 0          # l'API decoupe elle-meme ses pages : nombre de pages lues quand il faut tout trier (score, alertes)
 
     def enabled(self):
         return True
@@ -443,6 +449,7 @@ class Source:
 class FranceTravail(Source):
     id, label, scope, home = "francetravail", "France Travail", "fr", "https://www.francetravail.fr"
     needs, signup = "FT_CLIENT_ID, FT_CLIENT_SECRET", "https://francetravail.io"
+    paged = 5
     key_note = "Sur demande, réservé aux sites déjà en ligne"
     TOKEN_URL = "https://entreprise.francetravail.fr/connexion/oauth2/access_token?realm=%2Fpartenaire"
     BASE = "https://api.francetravail.io/partenaire/offresdemploi/v2"
@@ -726,6 +733,7 @@ class Adzuna(Source):
     label, home, needs = "Adzuna", "https://www.adzuna.fr", "ADZUNA_APP_ID, ADZUNA_APP_KEY"
     signup = "https://developer.adzuna.com"
     key_note = "Payant : 25 essais gratuits, puis abonnement"
+    paged = 1          # appels comptes ou payants
     BASE = "https://api.adzuna.com/v1/api/jobs"
     CONTRACT_FR = {"permanent": "CDI", "contract": "CDD / contrat", "full_time": "Temps plein", "part_time": "Temps partiel"}
     FR_KW = {"apprentissage": "alternance alternant apprentissage apprenti",
@@ -805,6 +813,7 @@ class Jooble(Source):
     """Une cle par pays : JOOBLE_KEY_FR, JOOBLE_KEY_DE, JOOBLE_KEY_GB...
     (cle a creer sur le site Jooble du pays, ex. fr.jooble.org/api/about)."""
     label, home, signup = "Jooble", "https://jooble.org", "https://jooble.org/api/about"
+    paged = 1          # appels comptes ou payants
     RADII = [0, 4, 8, 16, 26, 40, 80]
     HOSTS = {"us": "jooble.org", "gb": "uk.jooble.org"}
 
@@ -1354,9 +1363,34 @@ def board_page(items, p, fr, sector="Jeu vidéo"):
     else:
         items.sort(key=lambda r: r["date"], reverse=True)
     page = page_slice(items, p["page"])
-    list(_GAME_POOL.map(fill_details, page["offers"]))
-    page["offers"] = [game_offer(r, fr, sector) for r in page["offers"]]
+    if p["page"] is not None:
+        list(_GAME_POOL.map(fill_details, page["offers"]))
+    page["offers"] = [dict(game_offer(r, fr, sector), _rec=(r, fr, sector)) for r in page["offers"]]
     return page
+
+
+def complete(offers, timeout=None):
+    """Avant l'affichage : charge les textes manquants des pages carrieres, et retire ce qui ne sert qu'au serveur.
+    Passe le delai, on affiche sans attendre : les textes finissent de charger pour la recherche suivante."""
+    wait([_GAME_POOL.submit(fill_details, o["_rec"][0]) for o in offers if "_rec" in o], timeout)
+    out = []
+    for o in offers:
+        o = dict(o)
+        rec = o.pop("_rec", None)
+        if rec and not o["description"] and rec[0]["desc"]:
+            new = game_offer(*rec)
+            o.update(description=new["description"], url=new["url"], contact=new["contact"], date=new["date"])
+        out.append(o)
+    return out
+
+
+def locate(offers):
+    """Ajoute les coordonnees des offres de pages carrieres qui n'ont qu'un nom de ville."""
+    todo = {(o["_rec"][0]["city_fr"], o["_rec"][0]["dep"]) for o in offers if not o["lat"] and "_rec" in o and o["_rec"][0]["city_fr"]}
+    coords = dict(zip(todo, _GAME_POOL.map(lambda c: geocode_fr(*c), todo)))
+    for o in offers:
+        if not o["lat"] and "_rec" in o:
+            o["lat"], o["lon"] = coords.get((o["_rec"][0]["city_fr"], o["_rec"][0]["dep"])) or (None, None)
 
 
 def game_offer(r, fr, sector="Jeu vidéo"):
@@ -1663,6 +1697,8 @@ class CareerPages(Source):
             recs, ttl = (self._boards.get(key) or (0, []))[1], 300
             self._errors[key] = str(e) or e.__class__.__name__
         self._boards[key] = (time.time() + ttl, recs)
+        for city in {(r["city_fr"], r["dep"]) for r in recs if r["city_fr"] and not r["lat"]}:
+            _TEXT_POOL.submit(geocode_fr, *city)      # villes situees d'avance : la premiere recherche n'attend pas
         # postes en France : textes complets charges d'avance, pour chercher "C++" ou "Python" dans l'annonce
         for r in recs:
             if r["tech"] and "fr" in r["codes"] and r["detail"] and not r["desc"]:

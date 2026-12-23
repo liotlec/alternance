@@ -100,6 +100,10 @@
         <button type="button" class="pill-btn" id="sources-btn" data-open-sources aria-haspopup="dialog" title="État des sources d'offres">
           <span class="dot" id="sources-dot"></span><span class="pill-label">Sources</span>
         </button>
+        <button type="button" class="icon-btn" id="alert-only" aria-pressed="false" aria-label="Mes alertes" title="Mes alertes">
+          <svg class="i" aria-hidden="true"><use href="#i-bell"/></svg>
+          <span class="badge due" id="alert-count" hidden></span>
+        </button>
         <button type="button" class="icon-btn" id="fav-only" aria-pressed="false" aria-label="Favoris" title="Mes favoris">
           <svg class="i" aria-hidden="true"><use href="#i-star"/></svg>
           <span class="badge" id="fav-count" hidden></span>
@@ -255,9 +259,13 @@
             <div class="res-count"><strong id="count">0</strong><span id="count-label">offres</span></div>
             <p class="res-meta" id="stats" aria-live="polite"></p>
           </div>
-          <label class="select loc-only" title="Ordre des offres">
+          <button type="button" class="toggle loc-only" id="alert-add" aria-pressed="false" title="Être prévenu des nouvelles offres de cette recherche">
+            <svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span>M'alerter</span>
+          </button>
+          <label class="select loc-only" id="sort-box" title="Ordre des offres">
             <svg class="i" aria-hidden="true"><use href="#i-sort"/></svg>
             <select id="sort" aria-label="Trier">
+              <option value="match">Faites pour toi</option>
               <option value="date" selected>Plus récentes</option>
               <option value="distance">Plus proches</option>
             </select>
@@ -378,7 +386,9 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/technos.js"></script>
   <script src="/track.js"></script>
+  <script src="/alerts.js"></script>
 <script src="/translate.js"></script>
   <script src="/mail.js"></script>
   <script src="/app.js"></script>

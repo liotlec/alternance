@@ -499,7 +499,7 @@ body.is-results .results { display: block; animation: fadein .4s var(--ease); }
 
 .res-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 2px 14px; }
 .res-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
-.res-head .select { flex: none; }
+.res-head .select, .res-head .toggle { flex: none; }
 .res-count { display: flex; align-items: baseline; gap: 9px; }
 .res-count strong {
   font-family: var(--font-display); font-size: 34px; line-height: 1.05; font-weight: 760; letter-spacing: -.045em;
@@ -539,7 +539,7 @@ body.is-results .results { display: block; animation: fadein .4s var(--ease); }
 .toggle[aria-pressed="true"] { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); background: color-mix(in srgb, var(--good) 12%, transparent); }
 .toggle .n { font-variant-numeric: tabular-nums; color: var(--good); }
 .toggle[hidden] { display: none; }
-body.track-view .tools { display: none; }
+body.track-view .tools, body.track-view #alert-add, body.fav-view #alert-add { display: none; }      /* suivi et alertes */
 body.fav-view .tools .seg, body.fav-view .select, body.fav-view .intl-info { display: none !important; }
 
 .src-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
@@ -642,6 +642,19 @@ button.src:hover { color: var(--text); border-color: var(--line-2); }
 .tag-new { border: 0; color: #03231b; background: linear-gradient(115deg, #34d399, #22d3ee); }
 .tag-spont { color: var(--spont); border-color: color-mix(in srgb, var(--spont) 35%, transparent); background: color-mix(in srgb, var(--spont) 11%, transparent); }
 
+/* score "fait pour toi" */
+.m-good { --m: var(--good); } .m-mid { --m: var(--accent); } .m-low { --m: var(--text-3); }
+.tag-match { color: var(--m); font-weight: 700; font-variant-numeric: tabular-nums; border-color: color-mix(in srgb, var(--m) 40%, transparent); background: color-mix(in srgb, var(--m) 11%, transparent); }
+.m-head { display: flex; align-items: center; gap: 16px; }
+.m-head > b { color: var(--m); font-size: 32px; font-weight: 800; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.m-head > div { flex: 1; min-width: 0; display: grid; gap: 7px; font-size: 14px; font-weight: 650; }
+.m-bar { height: 7px; border-radius: 4px; overflow: hidden; background: var(--chip-hover); }
+.m-bar i { display: block; height: 100%; border-radius: inherit; background: var(--m); transform-origin: left; }
+.m-why { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 7px; font-size: 14px; color: var(--text-2); }
+.m-why li { display: flex; align-items: flex-start; gap: 9px; }
+.m-why .i { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--text-3); }
+.m-why .w-good .i { color: var(--good); } .m-why .w-mid .i { color: var(--accent); }
+.match .m-why + .d-note { margin-top: 12px; font-size: 13px; }
 .tag-step { --c: var(--accent); color: var(--c); border-color: color-mix(in srgb, var(--c) 38%, transparent); background: color-mix(in srgb, var(--c) 11%, transparent); }
 .st-due { --c: var(--bad); }
 .st-interview { --c: var(--warn); }
@@ -894,6 +907,16 @@ body.is-results .footer { max-width: 1480px; margin-top: 10px; }
 .f-check { display: flex; align-items: center; gap: 10px; min-height: 44px; align-self: end; font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .f-check input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: #7c3aed; }
 .f-check small { display: block; margin-left: 0; }
+/* onglet Alertes */
+.al-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.al-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; border-radius: 13px; border: 1px solid var(--line); background: var(--card); }
+.al-row > div:first-child { flex: 1 1 220px; min-width: 0; }
+.al-row b { display: block; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.al-row small { color: var(--text-3); font-size: 12.5px; }
+.al-row.off b { color: var(--text-3); }
+.al-acts { display: flex; gap: 14px; font-size: 13px; }
+.al-acts .sure { color: var(--bad); }
+.al-foot { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
 .f-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 4px; }
 .sending .btn { opacity: .6; pointer-events: none; }
 .f-msg { flex: 1 1 200px; margin: 0; color: var(--bad); font-size: 13.5px; font-weight: 600; }
@@ -988,8 +1011,10 @@ body.is-results .footer { max-width: 1480px; margin-top: 10px; }
 /* ------------------------------------------------------------------ transitions de page */
 ::view-transition-group(search), ::view-transition-group(brand) { animation-duration: .55s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .4s; }
-:root.theme-vt::view-transition-old(root), :root.theme-vt::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-:root.theme-vt .search, :root.theme-vt .brand { view-transition-name: none; }
+/* passage clair / sombre (voir app.js) */
+.theme-veil { position: fixed; inset: 0; z-index: 200; pointer-events: none; animation: veil .26s ease-out forwards; will-change: opacity; }
+@keyframes veil { from { opacity: .75; } to { opacity: 0; } }
+:root.theme-swap, :root.theme-swap *, :root.theme-swap *::before, :root.theme-swap *::after { transition: none !important; }
 
 /* ------------------------------------------------------------------ petits ordinateurs : la recherche prend la place libre sous le logo */
 @media (min-width: 1100px) and (max-width: 1399px) {
@@ -1094,7 +1119,14 @@ body.is-results .footer { max-width: 1480px; margin-top: 10px; }
   .toast { bottom: 18px; }
 }
 
-@media (max-width: 480px) { .brand-name em { display: none; } }   /* cinq boutons a cote du logo */
+@media (max-width: 480px) { .brand-name em, .top-actions #sources-btn { display: none; } }   /* cinq boutons a cote du logo */
+@media (max-width: 760px) {      /* titre au-dessus, "M'alerter" et le tri en dessous */
+  .res-head { flex-wrap: wrap; }
+  .res-head .res-title { flex: 1 1 calc(100% - 76px); min-width: 0; }
+  .res-head .select, .res-head .toggle { flex: 0 1 auto; }
+  .res-head .select { margin-right: auto; }
+}
+@media (max-width: 480px) { .acc-seg button { font-size: 12.5px; padding: 0 2px; } }
 @media (max-width: 420px) {
   .top-actions .icon-btn, .top-actions .pill-btn, .top-actions .acc-avatar { width: 36px; height: 36px; }
 }

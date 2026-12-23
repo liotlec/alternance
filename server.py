@@ -7,7 +7,8 @@ liotlec alternative - serveur de recherche d'alternances (multi-sources).
   jeu video l'AFJV et les pages carrieres des studios), fusionne et dedoublonne les offres.
   Aucune offre fictive : sans source configuree pour une recherche, la reponse est vide
   et indique quelles cles ajouter ("missing").
-- /api/account : comptes (profil, preferences, CV, favoris, suivi), voir accounts.py.
+- /api/account : comptes (profil, preferences, CV, favoris, suivi), voir accounts.py ; alertes : alerts.py.
+- Avec un compte, chaque offre recoit un score "fait pour toi" (score.py), qui sert aussi a les trier.
 - Aucune dependance : Python 3.8+ suffit.
 
 Lancement :  python server.py   puis http://localhost:8000
@@ -18,9 +19,11 @@ import json
 import mimetypes
 import os
 import re
+import sqlite3
 import sys
 import time
 import urllib.parse
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,8 +45,10 @@ def load_env():
 
 
 load_env()  # avant l'import des sources, qui lisent les cles
-from accounts import PREFIX, AccountRoutes  # noqa: E402
-from sources import COUNTRIES, DOMAINS, GAME_KINDS, GAME_ZONES, SOURCES, fold, same_ad  # noqa: E402
+import alerts  # noqa: E402
+from accounts import PREFIX, AccountRoutes, db, find_user  # noqa: E402
+from score import Me  # noqa: E402
+from sources import COUNTRIES, DOMAINS, GAME_KINDS, GAME_ZONES, SOURCES, complete, fold, game_in_france, locate, same_ad  # noqa: E402
 
 PORT = int(os.environ.get("PORT", "8000"))
 POOL = ThreadPoolExecutor(max_workers=12)
@@ -73,9 +78,23 @@ def is_spont(o):
     return o["contract"] == "Candidature spontanée"
 
 
-def aggregate(p):
+def ask(s, p):
+    """Interroge une source. p["page"] = None : toutes les offres (s.paged pages au plus pour les API qui decoupent elles-memes)."""
+    if p["page"] is not None or not s.paged:
+        return s.search(p)
+    r = s.search(dict(p, page=0))
+    for page in range(1, s.paged):
+        if not r["hasMore"]:
+            break
+        more = s.search(dict(p, page=page))
+        r = dict(more, total=r["total"], offers=r["offers"] + more["offers"])
+    return dict(r, hasMore=False)
+
+
+def collect(p):
+    """Interroge toutes les sources, retire les doublons et trie."""
     chosen = active_sources(p)
-    futures = [(s, POOL.submit(s.search, p)) for s in chosen]
+    futures = [(s, POOL.submit(ask, s, p)) for s in chosen]
     offers, seen, total, has_more, report = [], set(), 0, False, []
     spont, loading = 0, False      # entreprises a contacter (comptees a part) ; premier chargement en cours
     kinds = dict.fromkeys(GAME_KINDS, 0) if p["scope"] == "game" else {}   # jeu video : nombre d'offres par type
@@ -118,6 +137,95 @@ def aggregate(p):
     return {"total": total, "hasMore": has_more, "offers": offers, "sources": report, "kinds": kinds,
             "spont": spont, "loading": loading,
             "missing": missing_sources(p)}
+
+
+BEST = 40                       # offres par page, triees par score
+_ranked = OrderedDict()         # dernieres recherches triees par score : "Afficher plus" n'a pas a tout refaire
+
+
+def ranked(p, me):
+    """Toutes les offres de la recherche, celles qui vont le mieux au profil d'abord."""
+    key = json.dumps([{k: v for k, v in p.items() if k != "page"}, me.key], sort_keys=True)
+    hit = _ranked.get(key)
+    if hit and p["page"] and time.time() - hit[0] < 900:
+        return hit[1]
+    data = collect(dict(p, page=None))
+    if me.loc:
+        locate(data["offers"])
+    for o in data["offers"]:
+        o["match"] = me.score(o)
+    # le tri garde l'ordre precedent (plus recentes d'abord) entre deux scores egaux
+    data["offers"].sort(key=lambda o: (is_spont(o), -(o["match"] or {"score": 0})["score"]))
+    _ranked[key] = (time.time(), data)
+    while len(_ranked) > 4:
+        _ranked.popitem(last=False)
+    return data
+
+
+def aggregate(p, me=None, sort=""):
+    """Reponse a une recherche. Avec un profil rempli, les offres sont triees par score, sauf si un autre tri est demande."""
+    me = me if me and me.skills and (p["scope"] == "fr" or game_in_france(p)) else None
+    if me and sort in ("", "match"):
+        start = (p["page"] or 0) * BEST
+        data = ranked(p, me)
+        shown = complete(data["offers"][start:start + BEST], 2)
+        data = dict(data, offers=shown, hasMore=start + BEST < len(data["offers"]), sorted="match")
+    else:
+        data = collect(p)
+        shown = data["offers"]
+        if me and me.loc:
+            locate(shown)
+        data = dict(data, offers=complete(shown, 2), sorted="date")
+    if me:
+        for o in data["offers"]:            # avec le texte complet, le score est plus precis
+            o["match"] = me.score(o)
+    return data
+
+
+def read_params(get):
+    """Parametres d'une recherche, lus dans l'adresse. get(nom, valeur par defaut) -> texte."""
+    # rayon : 1 a 500 km, ou "all" = toute la France (distance None)
+    raw_dist = get("distance", "30") or "30"
+    distance = None if raw_dist == "all" else max(1, min(int(raw_dist), 500))
+    p = base_params(
+        scope=get("scope") if get("scope") in ("intl", "game") else "fr",
+        q=get("q"), domain=get("domain") if get("domain") in DOMAINS else "",
+        page=max(0, int(get("page", "0") or 0)),
+        commune=get("commune"), ville=get("ville"),
+        lat=get("lat") or None, lon=get("lon") or None,
+        distance=distance,
+        contrat=get("contrat", "apprentissage") if get("contrat") in ("apprentissage", "pro", "tous") else "apprentissage",
+        country=get("country", "de").lower(), city=get("city"),
+        kind="all" if get("kind") == "all" else "stage",
+        spont=get("spont") != "0",
+    )
+    if get("contrat") == "stage":      # alternance (toutes formes) + stages
+        p.update(contrat="tous", stages=True)
+    if p["scope"] == "game":
+        # alternance (toutes formes) dans les sources France, metiers techniques des studios
+        zone = get("zone", "fr").lower()
+        p.update(domain="game", contrat="tous", zone=zone if zone in GAME_ZONES else "fr",
+                 kind=get("kind") if get("kind") in ("alt", "stage", "all") else "stage")
+        if p["zone"] != "fr":      # a l'etranger : pas de commune ni de rayon
+            p.update(commune="", ville="", lat=None, lon=None)
+    return p
+
+
+def alert_search(prefs):
+    """Offres publiees correspondant a une recherche enregistree (meme format que "Ma recherche"), sans les entreprises a contacter."""
+    q = {k: str(prefs.get(k) or "") for k in ("q", "domain", "contrat", "distance")}
+    q["spont"] = "0"
+    if prefs["domain"] == "game":
+        q.update(scope="game", kind="stage" if prefs["contrat"] == "stage" else "alt")
+    if prefs["loc"]:
+        q.update(commune=prefs["loc"]["code"], ville=prefs["loc"]["nom"], lat=str(prefs["loc"]["lat"]), lon=str(prefs["loc"]["lon"]))
+    data = collect(dict(read_params(lambda k, d="": q.get(k) or d), page=None))
+    return dict(data, offers=[o for o in data["offers"] if not is_spont(o)])
+
+
+def alert_finish(offers):
+    locate(offers)
+    return complete(offers)
 
 
 def status():
@@ -165,6 +273,18 @@ class Handler(AccountRoutes, BaseHTTPRequestHandler):
             return self.handle_account("GET", url.path)
         return self.serve_static(url.path)
 
+    def who(self):
+        """Profil du compte connecte, pour le score (None : pas de compte)."""
+        token = self.session_token()
+        if not token or not self.from_our_page(False):
+            return None
+        try:
+            with db() as con:
+                user = find_user(con, token)
+        except sqlite3.Error:
+            return None
+        return Me(json.loads(user["profile"]), json.loads(user["prefs"])) if user else None
+
     @staticmethod
     def is_account(path):
         return path == PREFIX or path.startswith(PREFIX + "/")
@@ -180,36 +300,13 @@ class Handler(AccountRoutes, BaseHTTPRequestHandler):
     def handle_search(self, qs):
         get = lambda k, d="": (qs.get(k) or [d])[0].strip()
         try:
-            # rayon : 1 a 500 km, ou "all" = toute la France (distance None)
-            raw_dist = get("distance", "30") or "30"
-            distance = None if raw_dist == "all" else max(1, min(int(raw_dist), 500))
-            p = base_params(
-                scope=get("scope") if get("scope") in ("intl", "game") else "fr",
-                q=get("q"), domain=get("domain") if get("domain") in DOMAINS else "",
-                page=max(0, int(get("page", "0") or 0)),
-                commune=get("commune"), ville=get("ville"),
-                lat=get("lat") or None, lon=get("lon") or None,
-                distance=distance,
-                contrat=get("contrat", "apprentissage") if get("contrat") in ("apprentissage", "pro", "tous") else "apprentissage",
-                country=get("country", "de").lower(), city=get("city"),
-                kind="all" if get("kind") == "all" else "stage",
-                spont=get("spont") != "0",
-            )
-            if get("contrat") == "stage":      # alternance (toutes formes) + stages
-                p.update(contrat="tous", stages=True)
-            if p["scope"] == "game":
-                # alternance (toutes formes) dans les sources France, metiers techniques des studios
-                zone = get("zone", "fr").lower()
-                p.update(domain="game", contrat="tous", zone=zone if zone in GAME_ZONES else "fr",
-                         kind=get("kind") if get("kind") in ("alt", "stage", "all") else "stage")
-                if p["zone"] != "fr":      # a l'etranger : pas de commune ni de rayon
-                    p.update(commune="", ville="", lat=None, lon=None)
+            p = read_params(get)
         except ValueError:
             return self.send_json({"error": "Paramètres invalides."}, 400)
         if p["scope"] == "intl" and p["country"] not in COUNTRIES:
             return self.send_json({"error": "Pays non pris en charge."}, 400)
         t0 = time.time()
-        result = aggregate(p)
+        result = aggregate(p, self.who(), get("sort"))
         result["elapsed"] = round(time.time() - t0, 2)
         failed = [s for s in result["sources"] if s.get("error")]
         if failed and len(failed) == len(result["sources"]):
@@ -249,8 +346,8 @@ if __name__ == "__main__":
     except OSError as e:
         if e.errno != errno.EADDRINUSE:
             raise
-        sys.exit(f"\n  /!\\ L'appli est déjà ouverte dans une autre fenêtre noire (port {PORT} occupé).\n"
-                 "      Ferme cette autre fenêtre, puis relance : tu auras la dernière version.\n")
+        sys.exit(f"\n  /!\\ L'appli tourne déjà dans une autre fenêtre noire, peut-être réduite (port {PORT} occupé).\n"
+                 "      Tu peux utiliser le site. Après une mise à jour, ferme cette autre fenêtre puis relance.\n")
     print(f"\n  liotlec alternative  ->  http://localhost:{PORT}\n")
     for scope, title in (("fr", "France"), ("intl", "International"), ("game", "Jeu vidéo")):
         print(f"  {title} :")
@@ -260,6 +357,7 @@ if __name__ == "__main__":
     if not active_sources(base_params()):
         print("\n  /!\\ Aucune source France active : ajoute au moins LBA_API_KEY dans .env (voir README).")
     print()
+    alerts.start(alert_search, alert_finish, PORT)
     for s in SOURCES:
         s.warm()       # jeu video : charge les offres des studios en arriere-plan
     httpd.serve_forever()

@@ -19,7 +19,9 @@ Il **regroupe les offres de 11 sources** en une seule recherche :
 - **espace Jeu vidéo** : les offres techniques de 23 studios (Ubisoft, Don't Nod, Voodoo, Larian, Epic, Riot…) et de l'AFJV,
   en France (ville + rayon) ou à l'étranger, avec des raccourcis par spécialité (gameplay, moteur, rendu, online, outils, QA…)
   et le nombre d'offres par type : alternance, + stages, tous postes ;
-- source indiquée (**« via … »**) dans le détail de chaque offre, puces pour **masquer / afficher une source**, tri **plus récentes / plus proches** ;
+- source indiquée (**« via … »**) dans le détail de chaque offre, puces pour **masquer / afficher une source**, tri **faites pour toi / plus récentes / plus proches** ;
+- **score « fait pour toi »** : avec un compte, chaque offre est comparée à ton profil (compétences, métier, ville, contrat), les meilleures d'abord, avec les raisons ;
+- **alertes** : tes recherches relancées toutes les heures, avec une **notification Windows** quand une offre apparaît ;
 - **doublons supprimés** entre sources, **favoris** (étoile), filtre **« Avec contact »**, URL partageable ;
 - **traduction automatique en français** des descriptions étrangères, avec un bouton « Voir l'original » ;
 - **suivi de candidatures** : « J'ai postulé » dans le détail d'une offre, puis les étapes (envoyée, relancée, entretien, réponse), tes notes, et un **rappel de relance au bout de 10 jours** avec un message déjà rédigé ;
@@ -32,7 +34,7 @@ Il **regroupe les offres de 11 sources** en une seule recherche :
 Python 3.8+ suffit, sans `pip install`.
 
 Sous Windows, double-clique sur `lancer.bat` : le site s'ouvre tout seul. Pour l'arrêter, ferme la fenêtre noire.
-Après une modification de `server.py`, `sources.py`, `accounts.py` ou `.env`, ferme la fenêtre noire puis relance `lancer.bat`.
+Après une modification de `server.py`, `sources.py`, `accounts.py`, `score.py`, `alerts.py` ou `.env`, ferme la fenêtre noire puis relance `lancer.bat`.
 
 Ou en ligne de commande, puis ouvre http://localhost:8000 :
 
@@ -52,9 +54,24 @@ Le bouton en haut à droite permet de créer un compte. L'appli marche aussi san
 - **CV :** un PDF de 5 Mo au maximum. Un lien mail ne peut pas joindre un fichier tout seul : télécharge ton CV depuis « Mon message », dans le détail d'une offre, puis joins-le.
 - **Suivi et favoris :** sans compte, ils restent dans ton navigateur. À la connexion, ils rejoignent ton compte.
 - **Mot de passe oublié :** `python accounts.py mot-de-passe ton@adresse.fr` dans ce dossier.
-- **Supprimer un compte** (onglet « Compte ») efface aussi son profil, son CV, ses favoris et son suivi.
+- **Supprimer un compte** (onglet « Compte ») efface aussi son profil, son CV, ses favoris, ses alertes et son suivi.
 
 Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses mail et des mentions RGPD : le serveur actuel n'écoute que sur ton PC.
+
+## Score « fait pour toi »
+
+- **Pour l'avoir :** un compte avec des compétences dans « Profil ». La ville, le rayon, le métier et le contrat viennent de l'onglet « Recherche ».
+- **Le calcul :** compétences citées par l'annonce (45 points), métier (20), lieu (20), contrat (20), ramenés sur 100. Un critère que tu n'as pas rempli ne compte pas. Pas d'IA : les raisons sont écrites dans le détail de l'offre.
+- **À savoir :** une annonce qui ne cite aucune techno reste dans la moyenne. Les entreprises à contacter n'ont pas de score. Le score ne dit pas si tu seras pris, seulement ce qui vaut le coup d'être lu en premier.
+- **Modifier :** les poids sont dans `score.py` (`WEIGHTS`), les technos reconnues dans `public/technos.js`.
+
+## Alertes
+
+- **Créer :** lance une recherche en France ou en jeu vidéo France, puis « M'alerter ». 10 alertes au maximum par compte, à gérer dans l'onglet « Alertes ».
+- **Quand :** toutes les heures, seulement si ton PC est allumé et que la fenêtre noire de `lancer.bat` est ouverte. Les offres parues entre-temps sont signalées au lancement suivant.
+- **La première fois,** les offres déjà en ligne sont notées comme vues : tu n'es prévenu que des suivantes.
+- **Démarrer avec Windows** (case à cocher, décochée par défaut) : ajoute `liotlec alternative.cmd` dans le dossier de démarrage de Windows. Décocher la case le supprime.
+- **Rien ne sort de ton PC.** Sur Mac et Linux, pas de notification système : seulement la pastille dans l'appli.
 
 ## Message de candidature
 
@@ -66,7 +83,7 @@ Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses ma
 
 ## Suivi et nouvelles offres
 
-- **Rappels :** ils s'affichent dans l'appli (pastille rouge en haut, et accueil), pas en notification. Ils comptent 10 jours depuis l'envoi ou la dernière relance : `REMIND` dans `track.js`.
+- **Rappels de relance :** ils s'affichent dans l'appli (pastille rouge en haut, et accueil), pas en notification. Ils comptent 10 jours depuis l'envoi ou la dernière relance : `REMIND` dans `track.js`.
 - **« Nouveau »** veut dire : publiée récemment et jamais affichée dans ce navigateur avant cette visite. Une nouvelle visite commence après 2 h sans recherche. Rien n'est nouveau à la toute première visite.
 
 ## Traduction des annonces étrangères

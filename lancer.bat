@@ -13,6 +13,7 @@ if errorlevel 1 (
 )
 
 rem ouvre le navigateur 2 secondes apres le demarrage du serveur
-start "" cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:8000"
+rem ("lancer.bat discret" : sans l'ouvrir, pour le lancement avec Windows)
+if /i not "%~1"=="discret" start "" cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:8000"
 python server.py
 pause
