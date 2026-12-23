@@ -4,9 +4,10 @@
 "use strict";
 window.liotlecTranslate = ({ icon, render, changed }) => {
   const ENGINE = "/vendor/bergamot/translator.js";
-  // espace public de Mozilla (licence MPL-2.0). Il n'accepte que les pages locales : pour mettre l'appli en ligne,
-  // il faudra copier les dictionnaires sur notre propre serveur.
-  const BASE = "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/";
+  // espace public de Mozilla (licence MPL-2.0). Il n'accepte que les pages locales : en ligne, notre serveur en garde
+  // une copie (voir online.py).
+  const ONLINE = "online" in document.documentElement.dataset;
+  const BASE = ONLINE ? "/dico/" : "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/";
   const CACHE = "liotlec-traduction-1";
   const AUTO = ["en", "de"];              // les autres langues : au clic, car chacune demande son dictionnaire
   const IDLE = 2 * 60 * 1000;             // le moteur occupe de la memoire : arrete apres 2 min sans traduction
@@ -96,7 +97,7 @@ window.liotlecTranslate = ({ icon, render, changed }) => {
     const ctl = new AbortController();
     let timer = setTimeout(() => ctl.abort(), STALL);
     try {
-      const res = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: ctl.signal });
+      const res = await fetch(url, { credentials: ONLINE ? "same-origin" : "omit", referrerPolicy: "no-referrer", signal: ctl.signal });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const reader = res.body.getReader(), parts = [];
       for (;;) {

@@ -1,7 +1,7 @@
 """
 liotlec alternative - comptes : profil, preferences de recherche, CV, favoris, suivi des candidatures et alertes.
 
-- Tout reste sur ce PC, dans data/liotlec.db (SQLite). Ce dossier n'est jamais publie (.gitignore).
+- Tout reste sur l'ordinateur qui fait tourner le site, dans data/liotlec.db (SQLite). Ce dossier n'est jamais publie (.gitignore).
 - Mots de passe : seule une empreinte scrypt est gardee, on ne peut pas retrouver le mot de passe.
 - Session : jeton aleatoire dans un cookie HttpOnly + SameSite=Strict ; la base n'en garde que l'empreinte.
 - Aucune dependance : modules standard de Python.
@@ -23,6 +23,8 @@ import urllib.parse
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+
+import online
 
 DATA = Path(os.environ.get("LIOTLEC_DATA") or Path(__file__).resolve().parent / "data")
 SESSION_DAYS = 30
@@ -239,7 +241,13 @@ def describe(con, user):
                       for t in track]}
 
 
-def register(body):
+def register(body, visitor=""):
+    if online.URL:
+        if not online.allowed(f"inscription:{visitor}", 10, 3600):
+            raise Refused("Trop d'essais. Réessaie dans une heure.", 429)
+        code = body.get("invite")
+        if not hmac.compare_digest((code.strip() if isinstance(code, str) else "").encode(), online.INVITE.encode()):
+            raise Refused("Ce code d'invitation n'est pas valable. Demande-le à la personne qui gère le site.", 403)
     email = valid_email(body.get("email"))
     password = valid_password(body.get("password"), email)
     profile = clean_profile({"firstName": body.get("firstName"), "school": "42"})
@@ -258,7 +266,9 @@ def register(body):
 _DUMMY = []
 
 
-def login(body):
+def login(body, visitor=""):
+    if not online.allowed(f"connexion:{visitor}", 20, 600):
+        raise Refused("Trop d'essais. Attends dix minutes, puis réessaie.", 429)
     email, password = str(body.get("email") or "").strip().lower()[:200], body.get("password")
     password = password[:200] if isinstance(password, str) else ""
     check_attempts(email)
@@ -370,6 +380,8 @@ class AccountRoutes:
     """Ajoute les adresses /api/account... au serveur (voir Handler dans server.py)."""
 
     def cookie_name(self):
+        if online.URL:
+            return "__Host-liotlec"         # le navigateur refuse ce nom sans https, ou pose par un sous-domaine voisin
         return f"liotlec_{self.server.server_address[1]}"     # un cookie par port : deux serveurs ne se genent pas
 
     def session_token(self):
@@ -381,18 +393,18 @@ class AccountRoutes:
 
     def set_session(self, token):
         age = SESSION_DAYS * 86400 if token else 0
-        return ("Set-Cookie", f"{self.cookie_name()}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}")
+        return ("Set-Cookie", f"{self.cookie_name()}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{'; Secure' if online.URL else ''}")
 
     def from_our_page(self, writing):
         """Refuse les demandes venues d'un autre site ouvert dans le meme navigateur."""
         host = (self.headers.get("Host") or "").lower()
         port = self.server.server_address[1]
-        if host not in (f"localhost:{port}", f"127.0.0.1:{port}"):
+        if host not in ((online.NAME,) if online.URL else (f"localhost:{port}", f"127.0.0.1:{port}")):
             return False
         if not writing:
             return True
         origin = self.headers.get("Origin")
-        return self.headers.get("X-Liotlec") == "1" and origin in (None, f"http://{host}")
+        return self.headers.get("X-Liotlec") == "1" and origin in (None, online.URL or f"http://{host}")
 
     def read_body(self, limit):
         try:
@@ -437,6 +449,7 @@ class AccountRoutes:
 
     def account_route(self, method, action):
         token = self.session_token()
+        visitor = online.visitor(self.headers, self.client_address[0])
         with db() as con:
             user = find_user(con, token)
 
@@ -445,9 +458,9 @@ class AccountRoutes:
                 return self.send_json({"user": None})
             return self.reply_account(token)
         if (method, action) == ("POST", "register"):
-            return self.reply_account(register(self.read_json()), new=True)
+            return self.reply_account(register(self.read_json(), visitor), new=True)
         if (method, action) == ("POST", "login"):
-            return self.reply_account(login(self.read_json()), new=True)
+            return self.reply_account(login(self.read_json(), visitor), new=True)
         if (method, action) == ("POST", "logout"):
             with db() as con:
                 con.execute("DELETE FROM sessions WHERE token = ?", (digest(token),))

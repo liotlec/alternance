@@ -3,6 +3,7 @@ liotlec alternative - alertes : relance les recherches choisies et previent quan
 
 - Un seul fil tourne en arriere-plan, tant que la fenetre de lancer.bat est ouverte : chaque alerte est relancee toutes les heures.
 - La premiere fois, tout ce qui existe deja est note comme "vu" : seules les offres suivantes donnent une notification.
+- En ligne (online.py) : pas de notification Windows, les nouvelles offres s'affichent sur la cloche de la page.
 - Notification Windows : outil integre a Windows (PowerShell), sans rien installer. Rien ne sort de ce PC.
 """
 
@@ -16,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+import online
 from accounts import Refused, _text, clean_prefs, db
 from score import Me
 from sources import city_of, fold
@@ -143,7 +145,7 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 
 def notify(title, lines):
     """Affiche une notification Windows (un clic ouvre les nouvelles offres). Renvoie True si Windows l'a acceptee."""
-    if os.name != "nt":
+    if os.name != "nt" or online.URL:
         return False
     texts = "".join(f"<text>{escape(t)}</text>" for t in [title, *lines][:3])
     link = f"http://localhost:{_run.get('port', 8000)}/?alertes=1"
@@ -163,6 +165,8 @@ def notify(title, lines):
 # --------------------------------------------------------------------------- lancement avec Windows (au choix, depuis l'onglet Alertes)
 
 def startup_file():
+    if online.URL:
+        return None
     base = os.environ.get("LIOTLEC_STARTUP")
     if not base and os.name == "nt" and os.environ.get("APPDATA"):
         base = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"

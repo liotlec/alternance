@@ -4,7 +4,7 @@
 // outils : $, icon, esc, toast ; showing() : les offres trouvees sont-elles a l'ecran ;
 // changed() : a appeler quand les alertes changent ; current() : recherche affichee ; run(recherche) : la relance
 window.liotlecAlerts = ({ $, icon, esc, toast, showing, changed, current, run }) => {
-  const POLL = 60000;
+  const POLL = 60000, ONLINE = "online" in document.documentElement.dataset;
   let data = null;             // { list, unread, startup }, ou null (pas de compte, ou ancien serveur)
   let found = [], fresh = new Set(), loading = false, seq = 0;
 
@@ -77,11 +77,11 @@ window.liotlecAlerts = ({ $, icon, esc, toast, showing, changed, current, run })
   const chipsHtml = () => (data ? `<button type="button" class="src add" data-open-account="alerts">${icon("bell")}Gérer mes alertes</button>` : "");
   function emptyHtml(stateHtml) {
     if (!data) {
-      return stateHtml("bell", "Sois prévenu des nouvelles offres", "Avec un compte, tu choisis tes recherches et ton PC t'avertit dès qu'une offre apparaît.", [["alerts-join", "Créer mon compte", "user"]]);
+      return stateHtml("bell", "Sois prévenu des nouvelles offres", "Avec un compte, tu choisis tes recherches et l'appli t'avertit dès qu'une offre apparaît.", [["alerts-join", "Créer mon compte", "user"]]);
     }
     if (loading) return stateHtml("bell", "Chargement…", "");
     return data.list.length
-      ? stateHtml("bell", "Rien de nouveau pour l'instant", "Tes alertes sont relancées toutes les heures tant que l'appli est ouverte. Les nouvelles offres arriveront ici.", [["alerts-manage", "Gérer mes alertes", "bell"]])
+      ? stateHtml("bell", "Rien de nouveau pour l'instant", "Tes alertes sont relancées toutes les heures. Les nouvelles offres arriveront ici.", [["alerts-manage", "Gérer mes alertes", "bell"]])
       : stateHtml("bell", "Aucune alerte pour l'instant", "Lance une recherche en France, puis clique sur « M'alerter » au-dessus des offres.");
   }
 
@@ -104,7 +104,8 @@ window.liotlecAlerts = ({ $, icon, esc, toast, showing, changed, current, run })
       <div class="al-foot">${data.list.length ? `<button type="button" class="btn btn-sm" data-alert="check">${icon("refresh")}Vérifier maintenant</button>` : ""}
         ${data.startup === null ? "" : `<button type="button" class="btn btn-sm" data-alert="test">${icon("bell")}Tester la notification</button>`}</div>
       ${data.startup === null ? "" : `<label class="f-check"><input type="checkbox" data-alert-startup${data.startup ? " checked" : ""}><span>Démarrer liotlec avec Windows<small>dans une fenêtre réduite, pour ne rater aucune offre</small></span></label>`}
-      <p class="acc-tip">${icon("info")}<span>Tes alertes sont relancées toutes les heures, tant que la fenêtre noire de lancer.bat est ouverte (tu peux la réduire). Les offres parues pendant que ton PC était éteint sont signalées au lancement suivant.</span></p>`;
+      <p class="acc-tip">${icon("info")}<span>${ONLINE ? "Tes alertes sont relancées toutes les heures par le site, même quand ton PC est éteint. Les nouvelles offres t'attendent sur la cloche, en haut de la page : pas encore de notification sur téléphone ni sur PC."
+        : "Tes alertes sont relancées toutes les heures, tant que la fenêtre noire de lancer.bat est ouverte (tu peux la réduire). Les offres parues pendant que ton PC était éteint sont signalées au lancement suivant."}</span></p>`;
   }
 
   /* ---------------------------------------------------------------- actions */

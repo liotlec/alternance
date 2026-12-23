@@ -114,6 +114,17 @@ def offer(**kw):
 
 # --- cache HTTP : evite de depasser les quotas (Jooble 100/jour, Remotive 4/jour...) ---
 _cache = {}
+_swept = [0.0]
+
+
+def remember(key, ttl, value):
+    """Garde une reponse, et jette de temps en temps les perimees : le serveur peut tourner des semaines sans grossir."""
+    now = time.time()
+    if now - _swept[0] > 300:
+        _swept[0] = now
+        for k in [k for k, (end, _) in list(_cache.items()) if end < now]:
+            _cache.pop(k, None)
+    _cache[key] = (now + ttl, value)
 
 
 def http_json(url, *, method="GET", json_body=None, form=None, headers=None, ttl=600, name="API"):
@@ -146,7 +157,7 @@ def http_json(url, *, method="GET", json_body=None, form=None, headers=None, ttl
     except urllib.error.URLError as e:
         raise ApiError(f"{name} injoignable ({e.reason}).") from e
     if ttl:
-        _cache[key] = (time.time() + ttl, result)
+        remember(key, ttl, result)
     return result
 
 
@@ -178,7 +189,7 @@ def http_text(url, *, ttl=3600, name="Flux"):
         if text is None:
             raise ApiError(f"{name} injoignable ({e.reason}).") from e
     if ttl:
-        _cache[key] = (time.time() + ttl, text)
+        remember(key, ttl, text)
     return text
 
 
@@ -1867,15 +1878,22 @@ class AFJV(Source):
     """Flux RSS public du site d'emploi de l'AFJV (Agence francaise pour le jeu video), lu comme dans un lecteur RSS :
     titre, studio, lieu, contrat et lien vers l'annonce complete sur le site de l'AFJV.
     Usage personnel uniquement : l'AFJV interdit toute reutilisation de ses contenus sans autorisation, notamment sur un
-    autre site (https://afjv.com/a_propos.php). Avant de mettre l'appli en ligne : la demander, ou retirer AFJV() de SOURCES."""
+    autre site (https://afjv.com/a_propos.php). En ligne, la source est donc coupee ; avec leur accord : LIOTLEC_AFJV=1 dans .env."""
     id, label, scope, home = "afjv", "AFJV", "game", "https://emploi.afjv.com"
     note = "Le site d'emploi du jeu vidéo : studios français et belges"
     URL = "https://emploi.afjv.com/rss.xml"
     CONTRACTS = {"cdi", "cdd", "stage", "alternance", "freelance", "interim"}
     TECH = {"programmation", "technique", "test / qa"}   # rubriques AFJV correspondant aux metiers 42
 
+    def enabled(self):
+        return not env("LIOTLEC_ONLINE") or env("LIOTLEC_AFJV") == "1"
+
+    def could_cover(self, p):
+        return self.enabled() and self.covers(p)        # il n'y a pas de cle a ajouter
+
     def warm(self):
-        _LOAD_POOL.submit(http_text, self.URL, ttl=3600, name="AFJV")
+        if self.enabled():
+            _LOAD_POOL.submit(http_text, self.URL, ttl=3600, name="AFJV")
 
     def records(self):
         text = http_text(self.URL, ttl=3600, name="AFJV")

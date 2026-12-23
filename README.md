@@ -34,7 +34,7 @@ Il **regroupe les offres de 11 sources** en une seule recherche :
 Python 3.8+ suffit, sans `pip install`.
 
 Sous Windows, double-clique sur `lancer.bat` : le site s'ouvre tout seul. Pour l'arrêter, ferme la fenêtre noire.
-Après une modification de `server.py`, `sources.py`, `accounts.py`, `score.py`, `alerts.py` ou `.env`, ferme la fenêtre noire puis relance `lancer.bat`.
+Après une modification de `server.py`, `sources.py`, `accounts.py`, `score.py`, `alerts.py`, `online.py` ou `.env`, ferme la fenêtre noire puis relance `lancer.bat`.
 
 Ou en ligne de commande, puis ouvre http://localhost:8000 :
 
@@ -56,7 +56,9 @@ Le bouton en haut à droite permet de créer un compte. L'appli marche aussi san
 - **Mot de passe oublié :** `python accounts.py mot-de-passe ton@adresse.fr` dans ce dossier.
 - **Supprimer un compte** (onglet « Compte ») efface aussi son profil, son CV, ses favoris, ses alertes et son suivi.
 
-Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses mail et des mentions RGPD : le serveur actuel n'écoute que sur ton PC.
+## Mettre le site en ligne
+
+Par défaut, le serveur n'écoute que sur ton PC. Un mode en ligne **privé**, sur invitation, permet de l'utiliser à plusieurs et depuis un téléphone : voir [MISE-EN-LIGNE.md](MISE-EN-LIGNE.md).
 
 ## Score « fait pour toi »
 
@@ -92,7 +94,7 @@ Avant toute mise en ligne, il faudra du HTTPS, une vérification des adresses ma
 - **Sans clé ni quota.** Le moteur ([Bergamot](https://github.com/browsermt/bergamot-translator), celui de Firefox) tourne dans le navigateur : le texte des annonces n'est envoyé à aucun traducteur en ligne.
 - **Première fois :** téléchargement des dictionnaires publics de [Mozilla](https://github.com/mozilla/translations) (environ 26 Mo par langue, licence MPL-2.0), puis ils restent dans le navigateur. Leur empreinte est vérifiée.
 - **À savoir :** c'est une traduction automatique, donc parfois maladroite. Le titre reste en langue d'origine. Une ligne dont un nombre, un lien ou un mail serait déformé n'est pas traduite.
-- **Adresse :** utiliser `http://localhost:8000` (pas `127.0.0.1`). L'espace de Mozilla n'accepte que les pages locales : avant une mise en ligne, il faudra copier les dictionnaires sur son propre serveur.
+- **Adresse :** utiliser `http://localhost:8000` (pas `127.0.0.1`). L'espace de Mozilla n'accepte que les pages locales. En ligne, le serveur garde sa propre copie des dictionnaires.
 
 ## Les sources
 
@@ -124,7 +126,7 @@ Si une source tombe en panne, les autres continuent : elle apparaît alors en ro
 - **Jobicy :** citer Jobicy et renvoyer vers l'annonce sur Jobicy.
 - **Jooble :** 100 requêtes par jour et par clé. Les résultats sont mis en cache 15 min.
 - **Arbeitnow :** mettre un lien vers le site (présent en pied de page et sur chaque offre).
-- **AFJV :** l'appli lit son flux RSS public, au plus une fois par heure, pour ton usage personnel. Ses [conditions d'utilisation](https://afjv.com/a_propos.php) interdisent de réutiliser ses contenus sans autorisation, notamment sur un autre site : demande-la avant toute mise en ligne, ou retire `AFJV()` de la liste `SOURCES`.
+- **AFJV :** l'appli lit son flux RSS public, au plus une fois par heure, pour ton usage personnel. Ses [conditions d'utilisation](https://afjv.com/a_propos.php) interdisent de réutiliser ses contenus sans autorisation, notamment sur un autre site : la source est donc coupée en ligne, sauf avec leur accord (`LIOTLEC_AFJV=1`).
 - **Studios et entreprises :** leurs listes d'offres sont publiques. L'appli les lit au plus une fois par heure (studios) ou toutes les 6 h (entreprises) et renvoie toujours vers l'annonce d'origine.
   Avant d'ajouter un site `wd` ou `sf`, ouvre son `/robots.txt` : si la page des offres y est interdite, ne l'ajoute pas. C'est le cas de Thales, Kering et Criteo, volontairement absents.
 
@@ -168,6 +170,7 @@ Pour Jooble, l'adresse à utiliser pour chaque pays (`fr.jooble.org`…) n'est p
 server.py                   serveur HTTP + agrégation des sources (en parallèle, dédoublonnage)
 sources.py                  une classe par source + référentiels (domaines, pays, mots-clés)
 accounts.py                 comptes : inscription, connexion, profil, CV, favoris, suivi (SQLite)
+online.py                   mode en ligne : adresse, invitation, limites, en-têtes de sécurité
 data/                       données des comptes, créé tout seul, jamais publié
 public/index.html           page
 public/style.css            structure des pages (clair / sombre, responsive)
@@ -178,6 +181,7 @@ public/track.js             suivi des candidatures et nouvelles offres
 public/logo.svg, logo.png    logo (icone.svg : version simplifiée pour l'onglet)
 public/mail.js              message de candidature et de relance
 public/translate.js         traduction des descriptions étrangères
+public/confidentialite.html page « Tes données » du site en ligne
 public/vendor/bergamot/     moteur de traduction de Mozilla, copié sans modification
 public/account.js           fenêtre « Mon compte »
 ```
@@ -195,7 +199,7 @@ Pour ajouter une source, crée une classe dans `sources.py` qui hérite de `Sour
 
 Déjà fait : les comptes, avec profil, préférences et CV préenregistré, et le suivi des candidatures. Prévu plus tard, pas encore commencé :
 
-1. **App mobile avec notifications** à chaque nouvelle offre. Il faudra un serveur en ligne qui surveille les offres même quand le PC est éteint, donc relire les règles des sources avant.
+1. **App mobile avec notifications** à chaque nouvelle offre. Le mode en ligne en est la base : il surveille déjà les offres quand le PC est éteint, mais n'envoie pas encore de notification.
 2. **Lettre de motivation préparée par IA** à partir du CV et de l'annonce, sans inventer d'expérience.
 3. **Mail personnalisé** avec le CV et la lettre joints, relu et validé avant chaque envoi. Beaucoup d'offres n'ont pas de mail publié : dans ce cas, l'appli prépare le texte à coller sur le site de l'entreprise.
 

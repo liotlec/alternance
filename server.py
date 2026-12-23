@@ -9,6 +9,7 @@ liotlec alternative - serveur de recherche d'alternances (multi-sources).
   et indique quelles cles ajouter ("missing").
 - /api/account : comptes (profil, preferences, CV, favoris, suivi), voir accounts.py ; alertes : alerts.py.
 - Avec un compte, chaque offre recoit un score "fait pour toi" (score.py), qui sert aussi a les trier.
+- Sur ce PC, le serveur n'ecoute que ce PC. Pour le mettre en ligne (prive, sur invitation) : online.py et MISE-EN-LIGNE.md.
 - Aucune dependance : Python 3.8+ suffit.
 
 Lancement :  python server.py   puis http://localhost:8000
@@ -19,6 +20,8 @@ import json
 import mimetypes
 import os
 import re
+import shutil
+import socket
 import sqlite3
 import sys
 import time
@@ -46,7 +49,8 @@ def load_env():
 
 load_env()  # avant l'import des sources, qui lisent les cles
 import alerts  # noqa: E402
-from accounts import PREFIX, AccountRoutes, db, find_user  # noqa: E402
+import online  # noqa: E402
+from accounts import DATA, PREFIX, AccountRoutes, db, find_user  # noqa: E402
 from score import Me  # noqa: E402
 from sources import COUNTRIES, DOMAINS, GAME_KINDS, GAME_ZONES, SOURCES, complete, fold, game_in_france, locate, same_ad  # noqa: E402
 
@@ -249,8 +253,13 @@ def status():
 # --------------------------------------------------------------------------- http
 
 class Handler(AccountRoutes, BaseHTTPRequestHandler):
+    timeout = 60 if online.URL else None        # en ligne : une connexion muette ne reste pas ouverte
+
     def log_message(self, fmt, *args):
-        sys.stderr.write("  %s\n" % (fmt % args))
+        text = fmt % args
+        if online.URL:                          # en ligne : le journal ne garde pas ce que chacun recherche
+            text = re.sub(r"\?\S*", "", text)
+        sys.stderr.write("  %s\n" % text)
 
     def send_json(self, payload, code=200, headers=()):
         body = json.dumps(payload, ensure_ascii=False).encode()
@@ -265,25 +274,31 @@ class Handler(AccountRoutes, BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
+        if online.URL and self.headers.get("X-Forwarded-Proto") == "http":     # toujours en https
+            self.send_response(301)
+            self.send_header("Location", online.URL + "/")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         if url.path == "/api/status":
             return self.send_json(status())
         if url.path == "/api/search":
             return self.handle_search(urllib.parse.parse_qs(url.query))
         if self.is_account(url.path):
             return self.handle_account("GET", url.path)
+        if online.URL and url.path.startswith("/dico/"):
+            return self.serve_dictionary(url.path[len("/dico/"):])
         return self.serve_static(url.path)
 
-    def who(self):
-        """Profil du compte connecte, pour le score (None : pas de compte)."""
+    def user(self):
+        """Compte connecte, ou None."""
         token = self.session_token()
         if not token or not self.from_our_page(False):
             return None
         try:
             with db() as con:
-                user = find_user(con, token)
+                return find_user(con, token)
         except sqlite3.Error:
             return None
-        return Me(json.loads(user["profile"]), json.loads(user["prefs"])) if user else None
 
     @staticmethod
     def is_account(path):
@@ -298,6 +313,11 @@ class Handler(AccountRoutes, BaseHTTPRequestHandler):
     do_POST = do_PUT = do_DELETE = write_request
 
     def handle_search(self, qs):
+        user = self.user()
+        if online.URL and not user:         # site prive : les sources et leurs quotas sont reserves aux invites
+            return self.send_json({"error": "Connecte-toi pour lancer une recherche.", "login": True}, 401)
+        if user and not online.allowed(f"recherche:{user['id']}", 40, 60):
+            return self.send_json({"error": "Beaucoup de recherches d'un coup : attends une minute, puis réessaie."}, 429)
         get = lambda k, d="": (qs.get(k) or [d])[0].strip()
         try:
             p = read_params(get)
@@ -306,19 +326,42 @@ class Handler(AccountRoutes, BaseHTTPRequestHandler):
         if p["scope"] == "intl" and p["country"] not in COUNTRIES:
             return self.send_json({"error": "Pays non pris en charge."}, 400)
         t0 = time.time()
-        result = aggregate(p, self.who(), get("sort"))
+        me = Me(json.loads(user["profile"]), json.loads(user["prefs"])) if user else None      # pour le score
+        result = aggregate(p, me, get("sort"))
         result["elapsed"] = round(time.time() - t0, 2)
         failed = [s for s in result["sources"] if s.get("error")]
         if failed and len(failed) == len(result["sources"]):
             return self.send_json({"error": " · ".join(s["error"] for s in failed), "sources": result["sources"]}, 502)
         self.send_json(result)
 
+    def serve_dictionary(self, name):
+        """Dictionnaire de traduction (voir online.py), pour les comptes connectes."""
+        if not self.user():
+            return self.send_json({"error": "Connecte-toi pour traduire une annonce."}, 401)
+        try:
+            path = online.dictionary(name, DATA / "dico")
+        except OSError as e:
+            sys.stderr.write(f"  dictionnaire : {e}\n")
+            return self.send_json({"error": "Dictionnaire indisponible pour le moment."}, 502)
+        if not path:
+            return self.send_json({"error": "Adresse inconnue."}, 404)
+        with path.open("rb") as f:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(path.stat().st_size))
+            self.send_header("Cache-Control", "private, no-store")     # la page le garde elle-meme, une fois decompresse
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile, 65536)
+
     def serve_static(self, path):
-        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        rel = {"": "index.html", "confidentialite": "confidentialite.html"}.get(path.strip("/"), path.lstrip("/"))
         target = (PUBLIC / rel).resolve()
         if PUBLIC not in target.parents or not target.is_file():
             target = PUBLIC / "index.html"
         body = target.read_bytes()
+        if online.URL and target.name == "index.html":      # la page sait qu'elle est en ligne : textes et connexion adaptes
+            body = body.replace(b"<html ", b"<html data-online ", 1)
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
@@ -328,6 +371,8 @@ class Handler(AccountRoutes, BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")      # aucun autre site ne peut afficher l'appli dans un cadre
+        for name, value in online.page_headers(body if target.suffix == ".html" else b""):
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -335,20 +380,26 @@ class Handler(AccountRoutes, BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     # Sous Windows, deux serveurs pourraient sinon ecouter sur le meme port : l'ancien continuerait a repondre
     allow_reuse_address = os.name != "nt"
+    daemon_threads = True
     request_queue_size = 64      # 5 par defaut : le navigateur ouvre plus de connexions que ca, et Windows refusait les autres
 
 
 if __name__ == "__main__":
     mimetypes.add_type("text/javascript", ".js")
     mimetypes.add_type("application/wasm", ".wasm")
+    if online.problem():
+        sys.exit(f"\n  /!\\ Mise en ligne impossible : {online.problem()}\n")
+    host = online.bind_address()
+    if ":" in host:
+        Server.address_family = socket.AF_INET6
     try:
-        httpd = Server(("127.0.0.1", PORT), Handler)
+        httpd = Server((host, PORT), Handler)
     except OSError as e:
         if e.errno != errno.EADDRINUSE:
             raise
         sys.exit(f"\n  /!\\ L'appli tourne déjà dans une autre fenêtre noire, peut-être réduite (port {PORT} occupé).\n"
                  "      Tu peux utiliser le site. Après une mise à jour, ferme cette autre fenêtre puis relance.\n")
-    print(f"\n  liotlec alternative  ->  http://localhost:{PORT}\n")
+    print(f"\n  liotlec alternative  ->  {online.URL or f'http://localhost:{PORT}'}\n")
     for scope, title in (("fr", "France"), ("intl", "International"), ("game", "Jeu vidéo")):
         print(f"  {title} :")
         for s in status()["sources"][scope]:

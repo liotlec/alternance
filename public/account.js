@@ -1,11 +1,11 @@
 /* liotlec alternative · compte (inscription, profil, recherche enregistree, CV) */
 (() => {
   "use strict";
-  const { $, $$, icon, esc, debounce, initials, hashStr, fmtInt, fetchCommunes, locLabel, DOMAIN_META, DISTANCES, setAccount, searchWith, alerts } = window.liotlec;
+  const { ONLINE, NO_SERVER, $, $$, icon, esc, debounce, initials, hashStr, fmtInt, fetchCommunes, locLabel, DOMAIN_META, DISTANCES, setAccount, searchWith, alerts } = window.liotlec;
 
   const API = "/api/account";
   const MAX_CV = 5 * 1024 * 1024;
-  const OLD_SERVER = "Les comptes viennent d'être ajoutés : ferme la fenêtre noire de lancer.bat, relance lancer.bat, puis recharge cette page.";
+  const OLD_SERVER = ONLINE ? NO_SERVER : "Les comptes viennent d'être ajoutés : ferme la fenêtre noire de lancer.bat, relance lancer.bat, puis recharge cette page.";
   const dlg = $("#account-dialog"), body = $("#account-body");
   let me = null;               // compte connecte, ou null
   let prefLoc = null;          // ville choisie dans "Ma recherche"
@@ -20,7 +20,7 @@
         headers: method === "GET" ? {} : { "X-Liotlec": "1", ...(data instanceof Blob ? {} : { "Content-Type": "application/json" }), ...headers },
         body: method === "GET" ? undefined : data instanceof Blob ? data : JSON.stringify(data || {}),
       });
-    } catch { throw new Error("Le serveur ne répond pas. Vérifie que la fenêtre de lancer.bat est bien ouverte."); }
+    } catch { throw new Error(NO_SERVER); }
     const json = await res.json().catch(() => null);
     if (!json) throw new Error(OLD_SERVER);
     if (res.status === 401 && me) { apply(null); render(); throw new Error(json.error); }
@@ -74,10 +74,13 @@
         ${reg ? field("firstName", "Prénom", "", { max: 60, auto: "given-name", wide: true, req: true }) : ""}
         ${field("email", "Adresse mail", "", { type: "email", max: 200, auto: "username", wide: true, req: true })}
         ${password("password", reg ? "Mot de passe <small>8 caractères au moins</small>" : "Mot de passe", reg ? "new-password" : "current-password")}
+        ${reg && ONLINE ? field("invite", "Code d'invitation", "", { max: 100, wide: true, req: true, hint: "donné par la personne qui gère le site" }) : ""}
         ${submit(reg ? "Créer mon compte" : "Me connecter", "arrow-right")}
       </form>
-      ${reg ? "" : `<details class="acc-forgot"><summary>Mot de passe oublié ?</summary><p>Ouvre un terminal dans le dossier <code>alternance-finder</code> et lance :<br><code>python accounts.py mot-de-passe ton@adresse.fr</code></p></details>`}
-      <p class="acc-private">${icon("shield")}<span>Ton compte est enregistré sur ce PC seulement, dans le dossier <code>data</code>. Il n'est jamais publié sur GitHub.</span></p>`;
+      ${reg ? "" : `<details class="acc-forgot"><summary>Mot de passe oublié ?</summary><p>${ONLINE ? "Écris à la personne qui gère le site : elle peut t'en donner un nouveau, sans jamais voir l'ancien."
+        : "Ouvre un terminal dans le dossier <code>alternance-finder</code> et lance :<br><code>python accounts.py mot-de-passe ton@adresse.fr</code>"}</p></details>`}
+      <p class="acc-private">${icon("shield")}<span>${ONLINE ? "Site privé, sur invitation. Ton profil et ton CV ne sont visibles que par toi dans l'appli. <a href=\"/confidentialite\">Ce qui est enregistré</a>"
+        : "Ton compte est enregistré sur ce PC seulement, dans le dossier <code>data</code>. Il n'est jamais publié sur GitHub."}</span></p>`;
   }
 
   /* ================================================================ profil */
@@ -233,7 +236,7 @@
       <section class="acc-block"><h3>Mot de passe</h3><form class="f-grid" data-form="password">
         <input type="email" class="vh" value="${esc(me.user.email)}" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
         ${password("current", "Actuel", "current-password", false)}${password("password", "Nouveau", "new-password", false)}${submit("Changer le mot de passe", "key")}</form></section>
-      <section class="acc-block"><h3>Supprimer le compte</h3><p class="d-note">Ton profil, ton CV, tes favoris, tes alertes et ton suivi de candidatures seront effacés de ce PC, sans retour en arrière.</p><form class="f-grid" data-form="delete">
+      <section class="acc-block"><h3>Supprimer le compte</h3><p class="d-note">Ton profil, ton CV, tes favoris, tes alertes et ton suivi de candidatures seront effacés ${ONLINE ? "du site" : "de ce PC"}, sans retour en arrière.</p><form class="f-grid" data-form="delete">
         ${password("current", "Mot de passe actuel", "current-password")}
         <div class="f-foot wide"><button class="btn danger" data-confirm="delete">Supprimer mon compte</button><p class="f-msg" role="status"></p></div></form></section>
       <button type="button" class="btn acc-out" data-logout>${icon("logout")}Me déconnecter</button>`;
@@ -366,6 +369,7 @@
     try { apply(await api("GET")); problem = ""; } catch (err) { problem = err.message; }
     ready = true;
     if (dlg.open) render();
+    else if (ONLINE && !me && !problem) open("login");      // site prive : rien a faire sans compte
   }
   load();
 })();

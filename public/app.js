@@ -153,7 +153,7 @@
   }
   function avatarHtml(o, big = false) {
     const name = String(o.company || "?").trim();
-    const img = o.logo ? `<img src="${esc(o.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : "";
+    const img = o.logo ? `<img src="${esc(o.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : "";
     return `<span class="avatar${big ? " lg" : ""}" style="--h:${hashStr(name) % 360}" aria-hidden="true">${esc(initials(name))}${img}</span>`;
   }
 
@@ -260,7 +260,8 @@
     // le score vient du serveur : nouveau profil, nouvelle recherche
     const me = acc ? JSON.stringify([acc.profile.skills, acc.prefs]) : "", rescored = setAccount.me !== undefined && setAccount.me !== me;
     setAccount.me = me;
-    if (rescored && isResults() && !state.mine && state.searched && inFrance()) runSearch({ push: false, animate: false });
+    if (arriving && isResults() && state.error) runSearch({ push: false, animate: false });      // recherche en attente de la connexion
+    else if (rescored && isResults() && !state.mine && state.searched && inFrance()) runSearch({ push: false, animate: false });
     else if (state.mine || (isResults() && state.offers.length)) renderResults();   // pas pendant un premier chargement
     refreshDetail();
     mail.refresh();
@@ -313,6 +314,8 @@
   }
 
   /* ================================================================ communes (geo.api.gouv.fr) */
+  const ONLINE = "online" in document.documentElement.dataset;      // site en ligne (online.py), ou sur ce PC
+  const NO_SERVER = ONLINE ? "Le site ne répond pas. Vérifie ta connexion, puis réessaie." : "Le serveur ne répond pas. Vérifie que la fenêtre de lancer.bat est bien ouverte, puis réessaie.";
   const GEO = "https://geo.api.gouv.fr/communes";
   const GEO_FIELDS = "fields=nom,code,codesPostaux,centre,departement&format=json";
   const locInput = $("#loc"), suggest = $("#loc-suggest");
@@ -699,6 +702,7 @@
       const res = await fetch(`/api/search?${params}`);
       const data = await res.json().catch(() => ({}));
       if (id !== state.reqId) return;   // une recherche plus recente est en cours
+      if (data.login) window.liotlec.openAccount("login");
       if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`);
       const before = state.offers.length;
       if (append) {
@@ -726,7 +730,7 @@
     } catch (err) {
       if (id !== state.reqId) return;
       const msg = err instanceof TypeError
-        ? "Le serveur ne répond pas. Vérifie que la fenêtre de lancer.bat est bien ouverte, puis réessaie."
+        ? NO_SERVER
         : err.message || String(err);
       if (append) {
         state.page = Math.max(0, state.page - 1);
@@ -1040,7 +1044,7 @@
       ? Object.entries(state.coverage).filter(([, v]) => v.length).map(([cc]) =>
         `<button type="button" class="chip-btn" data-country="${esc(cc)}">${icon(cc === "remote" ? "globe" : "pin")}${esc(state.countries[cc] || cc)}</button>`).join("")
       : "";
-    const text = `${state.scope === "intl" ? "Les offres de ce pays viennent d'Adzuna ou de Jooble." : "Aucune source France n'est configurée."} Ajoute une de ces clés dans <code>.env</code>, puis relance <code>lancer.bat</code> :`;
+    const text = `${state.scope === "intl" ? "Les offres de ce pays viennent d'Adzuna ou de Jooble." : "Aucune source France n'est configurée."} ${ONLINE ? "Pour en avoir, la personne qui gère le site peut ajouter une de ces clés :" : "Ajoute une de ces clés dans <code>.env</code>, puis relance <code>lancer.bat</code> :"}`;
     const extra = (keys ? `<ul class="keys">${keys}</ul>` : "") +
       (avail ? `<p class="state-sub">Déjà disponible sans clé :</p><div class="state-actions">${avail}</div>` : "");
     return stateHtml("key", `Aucune source pour ${where} pour l'instant`, text, [], extra);
@@ -1051,7 +1055,9 @@
   const trackEmptyHtml = () => (track.size()
     ? stateHtml("clipboard", "Rien à cette étape", "Tes autres candidatures sont toujours là.", [["track-all", "Voir toutes mes candidatures", "clipboard"]])
     : stateHtml("clipboard", "Aucune candidature suivie", "Ouvre une offre ou une entreprise, puis clique sur « J'ai postulé ». Tu la retrouveras ici, avec un rappel pour relancer au bout de 10 jours."));
-  const errorHtml = () => stateHtml("info", "La recherche a échoué", esc(state.error), [["retry", "Réessayer", "refresh"]]);
+  const errorHtml = () => ONLINE && !account
+    ? stateHtml("user", "Connecte-toi pour chercher", "Ce site est privé : il faut un compte, et un code d'invitation pour le créer.", [["login", "Me connecter", "user"]])
+    : stateHtml("info", "La recherche a échoué", esc(state.error), [["retry", "Réessayer", "refresh"]]);
 
   function renderSkeleton() {
     $("#results").innerHTML = Array.from({ length: 6 }, (_, i) =>
@@ -1120,6 +1126,7 @@
     switch (a) {
       case "contact-off": state.contactOnly = false; syncToggles(); renderResults(); break;
       case "new-off": state.newOnly = false; renderResults(); break;
+      case "login": window.liotlec.openAccount("login"); break;
       case "alerts-manage": window.liotlec.openAccount("alerts"); break;
       case "alerts-join": window.liotlec.openAccount("register"); break;
       case "track-all": state.trackFilter = ""; renderResults(); break;
@@ -1354,7 +1361,7 @@
     const sum = sourceSummary();
     if (!sum) {
       dot.className = "dot err";
-      el.innerHTML = `<span class="dot err"></span><span>Serveur injoignable : lance <code>lancer.bat</code>, puis recharge la page.</span>`;
+      el.innerHTML = `<span class="dot err"></span><span>${ONLINE ? "Site injoignable : vérifie ta connexion, puis recharge la page." : "Serveur injoignable : lance <code>lancer.bat</code>, puis recharge la page."}</span>`;
       return;
     }
     const n = sum.live.length;
@@ -1364,13 +1371,13 @@
   }
   function renderSourcesDialog() {
     const st = state.status, box = $("#sources-list");
-    if (!st) { box.innerHTML = `<p class="d-note">Le serveur ne répond pas. Lance <code>lancer.bat</code>, puis recharge la page.</p>`; return; }
+    if (!st) { box.innerHTML = `<p class="d-note">${NO_SERVER}</p>`; return; }
     const row = (s) => {
       const right = s.live
         ? `<span class="src-state">${icon("check")}Active</span>`
         : s.signup ? `<a class="btn btn-sm" href="${esc(s.signup)}" target="_blank" rel="noopener">Créer une clé${icon("arrow-up-right")}</a>` : "";
       const sub = s.note ? esc(s.note)
-        : s.live ? (s.needs ? "Clé configurée" : "Sans clé, toujours active") : `${s.keyNote ? `${esc(s.keyNote)}<br>` : ""}À ajouter dans .env : <code>${esc(s.needs)}</code>`;
+        : s.live ? (s.needs ? "Clé configurée" : "Sans clé, toujours active") : `${s.keyNote ? `${esc(s.keyNote)}<br>` : ""}${s.needs ? `À ajouter dans .env : <code>${esc(s.needs)}</code>` : "Coupée sur le site en ligne"}`;
       return `<li><span class="dot${s.live ? " live" : ""}"></span><div><b>${s.id === "studios" ? "Studios de jeu vidéo" : esc(s.label)}</b><small>${sub}</small></div>${right}</li>`;
     };
     box.innerHTML = [["France", st.sources.fr], ["International", st.sources.intl], ["Jeu vidéo", st.sources.game || []]]
@@ -1390,7 +1397,11 @@
   }
 
   /* ================================================================ demarrage */
+  // logo introuvable : retire, les initiales restent
+  document.addEventListener("error", (e) => { if (e.target.matches?.("img[referrerpolicy]")) e.target.remove(); }, true);
+
   async function init() {
+    if (ONLINE) { $("#sources-hint").hidden = true; $("#private-link").hidden = false; }
     saveFavs();
     syncTrack();
     renderMySearch();
@@ -1416,6 +1427,6 @@
     else if (wide.matches) $("#q").focus({ preventScroll: true });
   }
   // outils partages avec account.js
-  window.liotlec = { $, $$, icon, esc, debounce, initials, hashStr, fmtInt, fetchCommunes, locLabel, DOMAIN_META, DISTANCES, setAccount, searchWith, alerts, account: () => account };
+  window.liotlec = { ONLINE, NO_SERVER, $, $$, icon, esc, debounce, initials, hashStr, fmtInt, fetchCommunes, locLabel, DOMAIN_META, DISTANCES, setAccount, searchWith, alerts, account: () => account };
   init();
 })();
